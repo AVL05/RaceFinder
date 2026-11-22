@@ -1,0 +1,21 @@
+name: Reportar un problema
+description: Algo no funciona como esperabas
+labels: [bug]
+body:
+  - type: textarea
+    id: que
+    attributes:
+      label: Qué ha pasado
+      description: Qué hiciste, qué esperabas y qué ocurrió. No adjuntes fotos de otras personas sin su permiso.
+    validations:
+      required: true
+  - type: input
+    id: entorno
+    attributes:
+      label: Entorno
+      description: Windows, versión de Node/Python y si usas CPU o GPU
+  - type: textarea
+    id: logs
+    attributes:
+      label: Mensajes de la terminal
+      render: shell

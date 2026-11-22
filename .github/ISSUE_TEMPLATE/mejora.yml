@@ -1,0 +1,14 @@
+name: Proponer una mejora
+description: Una idea para RaceFinder
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Qué te gustaría poder hacer
+    validations:
+      required: true
+  - type: textarea
+    id: contexto
+    attributes:
+      label: Por qué te sirve
