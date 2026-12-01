@@ -38,9 +38,9 @@ La búsqueda devuelve una lista dentro de `results`. Cada elemento incluye la fo
 | `GET /api/photos/{pid}/original` | Obtener el original. `download=true` lo entrega como adjunto. |
 | `DELETE /api/photos/{pid}` | Quitar una foto de toda la biblioteca de RaceFinder. |
 | `POST /api/photos/delete` | Quitar un lote, con `{"ids":[1,2]}`. |
-| `POST /api/photos/delete-all` | Vaciar las fotos de toda la biblioteca. Requiere `{"confirm":"ELIMINAR"}`. |
+| `POST /api/photos/delete-all` | Vaciar las fotos de toda la biblioteca. Requiere `{"confirm":"ELIMINAR"}`. Responde `409` mientras haya fotos importándose. |
 
-Listado, selección y CSV usan `album`, `filename`, `filter` y `sort`. Los valores de `filter` son `all`, `with_bib`, `no_bib`, `pending`, `error`, `favorites` y `review`. Los de `sort` son `recent`, `oldest`, `name` y `name_desc`. El listado admite además `status` con estados separados por comas.
+Listado, selección y CSV usan `album`, `filename`, `filter` y `sort`. Los valores de `filter` son `all`, `with_bib`, `no_bib`, `pending`, `error`, `favorites` y `review`. Los de `sort` son `recent`, `oldest`, `name` y `name_desc`. El listado admite además `status` con un estado del análisis: `pending`, `processing`, `done` o `error`.
 
 ## Importación y análisis
 
@@ -93,7 +93,9 @@ Las evaluaciones aceptan `split: "tune"` o `"test"`. Para `test` envía también
 
 ## Errores
 
+- `403` indica una escritura enviada desde otra página web. Las peticiones distintas de `GET`, `HEAD` y `OPTIONS` con cabecera `Origin` deben venir del mismo origen o de uno incluido en `RACEFINDER_CORS`. Los scripts que no envían `Origin` no cambian.
 - `404` indica que el recurso solicitado no existe. Una búsqueda válida sin coincidencias devuelve una lista vacía.
 - `409` indica un conflicto de estado, por ejemplo una consulta facial con la función desactivada o un proceso incompatible en curso.
 - `422` indica parámetros o campos inválidos o una confirmación de borrado requerida. FastAPI devuelve el detalle en `detail`.
+- `503` indica que no se admiten subidas mientras se eliminan todas las fotos. Reintenta después.
 - `507` indica falta de espacio cuando la operación puede detectarla antes de escribir. En importaciones por lote, revisa también los errores por archivo en el cuerpo de la respuesta.

@@ -1,10 +1,89 @@
 import io
 import json
+import threading
+import time
 
 import numpy as np
 
+from app import imaging
 from app.faces import to_blob
 from tests.conftest import make_image
+
+DELETE_ALL = {"confirm": "ELIMINAR"}
+
+
+class Hold:
+    """Detiene una función en otro hilo hasta que la prueba la suelte."""
+
+    def __init__(self, monkeypatch, target, name):
+        self.reached, self.release = threading.Event(), threading.Event()
+        original = getattr(target, name)
+
+        def held(*args, **kwargs):
+            self.reached.set()
+            assert self.release.wait(30)
+            return original(*args, **kwargs)
+        monkeypatch.setattr(target, name, held)
+
+
+def assert_library_is_consistent(client, settings, expected):
+    rows = client.app_.state.db.conn().execute("SELECT sha256, ext FROM photos").fetchall()
+    assert len(rows) == expected
+    assert all(imaging.original_path(settings, r["sha256"], r["ext"]).exists() for r in rows)
+
+
+def test_delete_all_is_rejected_while_a_folder_is_importing(client, settings, monkeypatch, tmp_path):
+    source = tmp_path / "carrera"
+    source.mkdir()
+    for i in range(3):
+        (source / f"{i}.jpg").write_bytes(make_image(seed=i))
+    hold = Hold(monkeypatch, imaging, "make_thumb")
+    assert client.post("/api/import/folder", json={"path": str(source)}).status_code == 200
+    try:
+        assert hold.reached.wait(10)
+        r = client.post("/api/photos/delete-all", json=DELETE_ALL)
+        assert r.status_code == 409 and "importación" in r.json()["detail"]
+    finally:
+        hold.release.set()
+    deadline = time.time() + 30
+    while client.get("/api/import/status").json()["running"]:
+        assert time.time() < deadline
+        time.sleep(0.05)
+    assert_library_is_consistent(client, settings, 3)
+    assert client.post("/api/photos/delete-all", json=DELETE_ALL).json() == {"deleted": 3}
+
+
+def test_delete_all_is_rejected_while_photos_are_uploading(client, settings, monkeypatch):
+    hold = Hold(monkeypatch, imaging, "make_thumb")
+    files = [("files", ("a.jpg", make_image(seed=1), "image/jpeg"))]
+    upload = threading.Thread(target=client.post, args=("/api/photos",), kwargs={"files": files})
+    upload.start()
+    try:
+        assert hold.reached.wait(10)
+        assert client.post("/api/photos/delete-all", json=DELETE_ALL).status_code == 409
+    finally:
+        hold.release.set()
+        upload.join(30)
+    assert_library_is_consistent(client, settings, 1)
+    assert client.post("/api/photos/delete-all", json=DELETE_ALL).json() == {"deleted": 1}
+
+
+def test_photos_cannot_be_added_while_everything_is_being_deleted(client, settings, monkeypatch, tmp_path):
+    hold = Hold(monkeypatch, client.app_.state.worker, "cancel")
+    results = []
+    wipe = threading.Thread(target=lambda: results.append(client.post("/api/photos/delete-all", json=DELETE_ALL)))
+    wipe.start()
+    files = [("files", ("a.jpg", make_image(seed=1), "image/jpeg"))]
+    try:
+        assert hold.reached.wait(10)
+        assert client.post("/api/photos", files=files).status_code == 503  # la interfaz reintenta el lote
+        assert client.post("/api/import/folder", json={"path": str(tmp_path)}).status_code == 409
+    finally:
+        hold.release.set()
+        wipe.join(30)
+    assert results[0].status_code == 200
+    assert client.post("/api/photos", files=files).status_code == 200
+    assert_library_is_consistent(client, settings, 1)
 
 
 def test_delete_all_photos_removes_everything_but_settings(client, settings):

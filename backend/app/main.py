@@ -1,4 +1,4 @@
-"""API REST de RaceFinder. Solo escucha en localhost por defecto (ver run.ps1)."""
+"""API REST de RaceFinder. Solo escucha en localhost (ver scripts/dev.mjs)."""
 import errno
 import csv
 import io
@@ -28,9 +28,10 @@ from pydantic import BaseModel, Field
 from . import faces as facemod
 from . import imaging
 from .bibs import BibConfig, similar_numbers
-from .catalog import ADD_TO_ALBUM, album_clause, attach_photo, register_photo, require_album
+from .catalog import ADD_TO_ALBUM, LibraryGate, album_clause, attach_photo, register_photo, require_album
 from .config import Settings
 from .importer import ImportJob
+from .origin import OriginGuardMiddleware
 from .evaluation import EvalRunner, TAGS, evaluate_search, split_for
 from .db import Database, write_transaction
 from .worker import Worker
@@ -126,6 +127,7 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         return bool(r) and r["value"] == "True"
 
     worker = Worker(db, settings, reader=reader, faces_enabled=faces_on)
+    gate = LibraryGate()
 
     def load_settings():
         rows = {r["key"]: r["value"] for r in db.conn().execute("SELECT * FROM settings")}
@@ -157,9 +159,10 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         for p in settings.tmp.glob("*.part"):  # limpieza de temporales
             p.unlink(missing_ok=True)
 
-    app = FastAPI(title="RaceFinder", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="RaceFinder", version="0.2.0", lifespan=lifespan)
     app.state.settings, app.state.db, app.state.worker = settings, db, worker
     app.state.evaluator = evaluator
+    app.add_middleware(OriginGuardMiddleware, allowed_origins=settings.cors_origins)  # tras validar el host
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Content-Type"])
@@ -306,6 +309,8 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
             (settings.doubtful_below, *rng, *album_args),
         ).fetchone()
         favorites = c.execute(f"SELECT COUNT(*) FROM photos WHERE favorite=1 AND {scope}", args).fetchone()[0]
+        no_bib_where, no_bib_args, _ = catalog_query(album, "", "no_bib", "", "recent")  # mismo criterio que el filtro
+        no_bib = c.execute(f"SELECT COUNT(*) FROM photos WHERE {no_bib_where}", no_bib_args).fetchone()[0]
         fby = {r["face_status"]: r["n"] for r in c.execute(f"SELECT face_status, COUNT(*) n FROM photos WHERE {scope} GROUP BY face_status", args)}
         faces = {"enabled": cfg["faces_enabled"], "status": fby, "error": worker.face_error,
                  "count": c.execute(f"SELECT COUNT(*) FROM faces WHERE {matches}", album_args).fetchone()[0]}
@@ -314,12 +319,20 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         except OSError:
             disk_free = None
         return {"photos": total["n"], "bytes": total["s"], "ocr": by, "distinct_bibs": bib_counts["numbers"],
-                "with_bib": bib_counts["photos"], "needs_review": bib_counts["needs_review"], "favorites": favorites,
+                "with_bib": bib_counts["photos"], "no_bib": no_bib, "needs_review": bib_counts["needs_review"], "favorites": favorites,
                 "processing_paused": worker.is_paused(), "current": worker.current, "faces": faces,
                 "worker_alive": worker.alive(), "worker_error": worker.last_error, "disk_free": disk_free}
 
     @app.post("/api/photos")
     def upload(files: List[UploadFile] = File(...), album: int | None = None):
+        if not gate.begin_add():
+            raise HTTPException(503, "Se están eliminando las fotos. Reintentando…")
+        try:
+            return store_uploads(files, album)
+        finally:
+            gate.end_add()
+
+    def store_uploads(files, album):
         results = []
         c = db.conn()
         require_album(c, album)
@@ -550,6 +563,12 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         caras y etiquetas de evaluación. No toca los archivos de origen del usuario ni los ajustes."""
         if body.confirm != "ELIMINAR":
             raise HTTPException(422, 'Escribe "ELIMINAR" para confirmar')
+        with gate.wipe() as free:
+            if not free:
+                raise HTTPException(409, "Espera a que termine la importación antes de eliminar las fotos")
+            return wipe_library()
+
+    def wipe_library():
         was_paused = worker.is_paused()
         worker.cancel()  # que el análisis no siga con fotos que van a desaparecer
         try:
@@ -574,7 +593,7 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         return {"deleted": n}
 
     # ---------- importar una carpeta del disco (rápido: lo lee el servidor, no el navegador) ----------
-    importer = ImportJob(db, settings, on_done=worker.kick)
+    importer = ImportJob(db, settings, on_done=worker.kick, gate=gate)
     app.state.importer = importer
 
     def set_pref(key, value):
@@ -959,7 +978,7 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         c = db.conn()
         require_album(c, album)
         ids, out = facemod.candidates_for_bib(c, bib, settings.doubtful_below, album=album,
-                                              number_range=number_range(album) if album is not None else None)
+                                              number_range=number_range(album))
         indexed = c.execute(f"SELECT COUNT(*) FROM photos WHERE face_status='done' AND id IN ({marks(len(ids)) or 'NULL'})", ids).fetchone()[0]
         return {"bib": bib, "photos": len(ids), "indexed": indexed,
                 "faces": [{k: v for k, v in f.items() if k != "emb"} for f in out[:60]]}

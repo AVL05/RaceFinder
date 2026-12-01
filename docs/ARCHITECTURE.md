@@ -63,6 +63,6 @@ Cada original se almacena una vez por contenido y puede aparecer en varios álbu
 
 ## Perímetro local
 
-El iniciador enlaza FastAPI a `127.0.0.1`. FastAPI valida el host y configura CORS para los orígenes locales previstos. El modo de red expone Vite como entrada en una LAN y reenvía solicitudes a la API local. RaceFinder carece de autenticación, separación por usuario y control de acceso por álbum.
+El iniciador enlaza FastAPI a `127.0.0.1`. FastAPI valida el host, configura CORS para los orígenes locales previstos y rechaza las escrituras que el navegador envía desde otras páginas web. En desarrollo, Vite traduce el origen de las peticiones de su propia interfaz al de la API. El modo de red expone Vite como entrada en una LAN y reenvía solicitudes a la API local. RaceFinder carece de autenticación, separación por usuario y control de acceso por álbum.
 
 La instalación inicial obtiene dependencias y puede obtener paquetes de GPU. La función facial descarga los modelos oficiales si no están instalados y verifica su hash. Después de preparar el entorno y los modelos, el OCR y la búsqueda facial se ejecutan en el equipo sobre la biblioteca local. [API local](API.md) · [Acceso desde otro dispositivo](OPERATIONS.md#acceder-desde-otro-dispositivo)

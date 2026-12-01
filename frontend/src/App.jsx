@@ -213,7 +213,7 @@ function Shell() {
             <button onClick={pickFiles} className="rf-button rf-button-primary" aria-label="Añadir fotos" title="Añadir fotos">
               <Upload size={17} aria-hidden /><span className="rf-header-label">Añadir fotos</span>
             </button>
-            <SettingsPanel onWiped={() => searchFor('')} onChanged={refreshLibrary} onOpenEval={() => setView('eval')} />
+            <SettingsPanel importing={upload?.running} onWiped={() => searchFor('')} onChanged={refreshLibrary} onOpenEval={() => setView('eval')} />
             <input ref={fileRef} type="file" multiple accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden onChange={(e) => { doUpload([...e.target.files], fileAlbum.current); e.target.value = ''; fileAlbum.current = undefined }} />
             <input ref={dirRef} type="file" webkitdirectory="" directory="" multiple hidden onChange={(e) => { doUpload([...e.target.files], dirAlbum.current); e.target.value = ''; dirAlbum.current = null }} />
           </div>
