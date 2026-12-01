@@ -5,8 +5,10 @@ import sqlite3
 import time
 
 import numpy as np
+from fastapi.testclient import TestClient
 
 from app.db import Database, SCHEMA
+from app.main import create_app
 from tests.conftest import make_image
 
 
@@ -151,6 +153,33 @@ def test_face_references_and_results_are_scoped_to_album(client):
     results = client.post("/api/faces/search", params=params, json={"face_ids": [faces[0]]}).json()["results"]
     assert [p["id"] for p in results] == [pids[0]]
     assert client.post("/api/faces/search", params=params, json={"face_ids": [faces[1]]}).status_code == 404
+
+
+def test_no_bib_count_matches_its_filter(client):
+    files = [("files", (f"{i}.jpg", make_image(seed=i), "image/jpeg")) for i in range(3)]
+    ids = [r["id"] for r in client.post("/api/photos", files=files).json()["results"]]
+    db = client.app_.state.db.conn()
+    db.execute("UPDATE photos SET ocr_status='done' WHERE id IN (?,?)", ids[:2])
+    db.execute("UPDATE photos SET ocr_status='error' WHERE id=?", (ids[2],))
+    # un dorsal a mano en una foto con error no resta a las analizadas sin dorsal
+    client.post(f"/api/photos/{ids[2]}/bibs", json={"number": "12"})
+    client.post(f"/api/photos/{ids[0]}/bibs", json={"number": "13"})
+    assert client.get("/api/stats").json()["no_bib"] == 1
+    assert client.get("/api/photos", params={"filter": "no_bib"}).json()["total"] == 1
+
+
+def test_albums_created_before_number_ranges_are_migrated(settings):
+    settings.ensure()
+    with sqlite3.connect(settings.db_path) as conn:
+        conn.executescript(SCHEMA.replace(",\n  min_number INTEGER,\n  max_number INTEGER", ""))
+        conn.execute("INSERT INTO albums(name,name_key) VALUES('Legado','legado')")
+        assert "min_number" not in {r[1] for r in conn.execute("PRAGMA table_info(albums)")}
+    conn.close()
+    client = TestClient(create_app(settings, start_worker=False))
+    assert client.get("/api/albums").json()["albums"] == [
+        {"id": 1, "name": "Legado", "photos": 0, "min_number": None, "max_number": None},
+    ]
+    Database(settings.db_path)  # repetir la migración no falla
 
 
 def test_existing_photo_rows_are_migrated_without_reimport(tmp_path):

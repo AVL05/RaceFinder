@@ -266,7 +266,7 @@ export default function Library({ album, albums, q, similar, setSimilar, stats: 
   const card = (p, style) => <Card key={p.id} p={p} q={q} face={faceById.get(p.id)} selected={selected.has(p.id)} selecting={selecting} style={style} onClick={cardClick} onToggle={cardToggle} onFavorite={cardFavorite} />
   const pending = (stats?.ocr?.pending || 0) + (stats?.ocr?.processing || 0)
   const suggestions = q && results?.length === 0 ? index.filter((b) => similarTo(q, b.number)).slice(0, 8) : []
-  const counts = { all: stats?.photos, with_bib: stats?.with_bib, no_bib: stats ? Math.max(0, (stats.ocr.done || 0) - stats.with_bib) : undefined,
+  const counts = { all: stats?.photos, with_bib: stats?.with_bib, no_bib: stats?.no_bib,
     favorites: stats?.favorites, review: stats?.needs_review, pending, error: stats?.ocr?.error || 0 }
   const filters = FILTERS.filter(([id]) => (id !== 'pending' && id !== 'error') || counts[id] > 0 || id === filter)
   const moveFilter = (e) => {

@@ -130,6 +130,15 @@ def test_catalog_keeps_photos_without_any_match(client):
     assert {x["id"]: x["match"] for x in s["results"]} == {ids[0]: "exact", ids[3]: "doubtful"}
 
 
+def test_face_candidates_respect_the_global_number_range(client):
+    setup(client)
+    enable(client)
+    client.put("/api/settings", json={"min_number": 1, "max_number": 100, "faces_enabled": True})
+    assert client.get("/api/search", params={"bib": "184"}).json()["count"] == 0
+    r = client.get("/api/faces/for-bib", params={"bib": "184"}).json()
+    assert r["photos"] == 0 and r["faces"] == []
+
+
 def test_consistency_is_leave_one_out(client):
     """Con 3 caras asociadas (el mínimo), la intrusa se marca. Con la media antigua, que incluía a la propia cara,
     su similitud salía 0,48 (por encima del umbral) y NO se marcaba; dejándola fuera sale 0,04."""

@@ -10,7 +10,7 @@ const MODES = [
   ['thorough', 'A fondo', 'Revisa siempre la foto por zonas. Más lento, para fotos con mucha gente lejos.'],
 ]
 
-export default function SettingsPanel({ onChanged, onOpenEval, onWiped }) {
+export default function SettingsPanel({ importing, onChanged, onOpenEval, onWiped }) {
   const toast = useToast()
   const [open, setOpen] = useState(false)
   const [s, setS] = useState(null)
@@ -117,10 +117,11 @@ export default function SettingsPanel({ onChanged, onOpenEval, onWiped }) {
               <fieldset className="rounded-xl border border-red-500/25 bg-red-500/[0.04] p-3">
                 <legend className="flex items-center gap-2 px-1 font-medium"><Images size={15} aria-hidden /> Biblioteca</legend>
                 <p className="text-xs text-ink-300">{count === null ? '…' : count === 1 ? '1 foto en RaceFinder.' : `${count} fotos en RaceFinder.`} Tus archivos originales en el disco no se tocan.</p>
-                <button disabled={!count} onClick={() => { setOpen(false); setWipe(true) }}
+                <button disabled={!count || importing} onClick={() => { setOpen(false); setWipe(true) }}
                   className="mt-2 flex items-center gap-2 rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-40">
                   <Trash2 size={13} aria-hidden /> Eliminar todas las fotos…
                 </button>
+                {importing && <p className="mt-2 text-xs text-ink-300">Disponible cuando termine la importación.</p>}
               </fieldset>
             </div>
           )}

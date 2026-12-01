@@ -1,6 +1,45 @@
+import threading
+from contextlib import contextmanager
+
 from fastapi import HTTPException
 
 from .db import write_transaction
+
+
+class LibraryGate:
+    """Las altas (subidas e importaciones) conviven entre sí, pero nunca con el borrado total: si se cruzan,
+    quedan fotos en el catálogo cuyo archivo se acaba de borrar."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._adding = 0
+        self._wiping = False
+
+    def begin_add(self) -> bool:
+        """False si se está borrando todo. Cada True exige un end_add()."""
+        with self._lock:
+            if self._wiping:
+                return False
+            self._adding += 1
+            return True
+
+    def end_add(self):
+        with self._lock:
+            self._adding -= 1
+
+    @contextmanager
+    def wipe(self):
+        """Entrega False si no puede empezar: hay fotos entrando u otro borrado en curso."""
+        with self._lock:
+            free = not self._wiping and not self._adding
+            if free:
+                self._wiping = True
+        try:
+            yield free
+        finally:
+            if free:
+                with self._lock:
+                    self._wiping = False
 
 
 def require_album(conn, album):

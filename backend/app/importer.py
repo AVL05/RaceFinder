@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import imaging
-from .catalog import album_clause, attach_photo, register_photo
+from .catalog import LibraryGate, album_clause, attach_photo, register_photo
 
 MIN_FREE_BYTES = 2 * 1024 ** 3
 MAX_ERRORS = 200
@@ -45,8 +45,9 @@ def scan(root: Path, allowed_ext, stop=lambda: False):
 
 
 class ImportJob:
-    def __init__(self, db, settings, on_done=lambda: None, threads=None):
+    def __init__(self, db, settings, on_done=lambda: None, threads=None, gate=None):
         self.db, self.settings, self.on_done = db, settings, on_done
+        self.gate = gate or LibraryGate()
         self.threads = max(1, min(16, int(threads or os.environ.get("RACEFINDER_IMPORT_THREADS", min(6, os.cpu_count() or 2)))))
         self._lock = threading.Lock()
         self._cancel = threading.Event()
@@ -76,6 +77,8 @@ class ImportJob:
         with self._lock:
             if self._state["running"]:
                 raise RuntimeError("Ya hay una importación en curso")
+            if not self.gate.begin_add():
+                raise RuntimeError("Se están eliminando las fotos. Inténtalo de nuevo en unos segundos.")
             self._cancel.clear()
             self._state = {**self._blank(), "running": True, "phase": "scanning", "path": str(root), "album": album}
         self._thread = threading.Thread(target=self._run, args=(root, album), daemon=True, name="importer")
@@ -105,6 +108,7 @@ class ImportJob:
             with self._lock:
                 self._state["fatal"] = f"{type(e).__name__}: {e}"[:300]
         finally:
+            self.gate.end_add()  # antes de anunciar el final: quien lo vea ya puede borrar la biblioteca
             with self._lock:
                 self._state.update(running=False, phase="done", cancelled=self._cancel.is_set())
             try:

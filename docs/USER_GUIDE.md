@@ -68,7 +68,7 @@ La función viene desactivada. **Ajustes → Búsqueda por cara → Desactivar**
 | **A fondo** | Revisa por zonas las fotos grandes aun cuando la pasada global ya encontró un dorsal. |
 | **Rango global de dorsales** | Filtra las lecturas que se muestran en la biblioteca y en los álbumes sin rango propio. Admite los dorsales añadidos manualmente fuera del rango. |
 | **Volver a leer todas las fotos** | Repite el OCR con el modo actual y conserva las correcciones manuales. |
-| **Eliminar todas las fotos** | Quita fotos y derivados de la biblioteca activa con la confirmación `ELIMINAR`. Conserva los archivos de origen externos, los ajustes y los álbumes, que quedan vacíos. |
+| **Eliminar todas las fotos** | Quita fotos y derivados de la biblioteca activa con la confirmación `ELIMINAR`. Conserva los archivos de origen externos, los ajustes y los álbumes, que quedan vacíos. Está disponible cuando no hay ninguna importación en curso. |
 
 | Atajo | Acción |
 | --- | --- |

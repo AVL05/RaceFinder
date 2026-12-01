@@ -87,6 +87,10 @@ class Database:
             c.executescript(EVAL_SCHEMA)
             if "present" not in {r[1] for r in c.execute("PRAGMA table_info(gt_labels)")}:
                 c.execute("ALTER TABLE gt_labels ADD COLUMN present TEXT NOT NULL DEFAULT '[]'")
+            album_cols = {r[1] for r in c.execute("PRAGMA table_info(albums)")}
+            for name in ("min_number", "max_number"):  # migración: rango de dorsales propio de cada álbum
+                if name not in album_cols:
+                    c.execute(f"ALTER TABLE albums ADD COLUMN {name} INTEGER")
             cols = {r[1] for r in c.execute("PRAGMA table_info(photos)")}
             if "favorite" not in cols:
                 c.execute("ALTER TABLE photos ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")

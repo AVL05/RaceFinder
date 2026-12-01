@@ -62,8 +62,8 @@ def test_always_failing_photo_ends_in_error_without_blocking_others(settings):
         s = c.get("/api/stats").json()
         assert s["ocr"] == {"done": 2, "error": 1}
         # reintento manual reinicia contador
+        reader.always_fail = None  # antes de encolar: el trabajador puede agotar los intentos al instante
         c.post("/api/process")
-        reader.always_fail = None
         wait_done(c)
         assert c.get("/api/stats").json()["ocr"] == {"done": 3}
 
