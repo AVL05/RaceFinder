@@ -1,8 +1,12 @@
+import logging
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 
 from .evaluation import EVAL_SCHEMA
+
+log = logging.getLogger("racefinder.db")
 
 
 @contextmanager
@@ -14,6 +18,21 @@ def write_transaction(conn):
     except BaseException:
         conn.execute("ROLLBACK")
         raise
+
+
+def purge_deleted(conn, attempts=50) -> bool:
+    """Compacta la base y vacía el diario WAL, que conservaría copias de lo borrado. False si no se pudo
+    porque otra conexión estaba leyendo."""
+    for _ in range(attempts):
+        try:
+            conn.execute("VACUUM")
+            if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0:
+                return True
+        except sqlite3.OperationalError:
+            pass
+        time.sleep(0.1)
+    log.warning("No se pudo compactar la base de datos: otra operación la está usando")
+    return False
 
 
 SCHEMA = """
@@ -118,5 +137,6 @@ class Database:
             c.execute("PRAGMA foreign_keys=ON")
             c.execute("PRAGMA synchronous=NORMAL")   # seguro en WAL; evita un fsync por cada INSERT de la importación
             c.execute("PRAGMA busy_timeout=30000")
+            c.execute("PRAGMA secure_delete=ON")     # lo borrado (vectores faciales) se sobrescribe con ceros
             self._local.c = c
         return c

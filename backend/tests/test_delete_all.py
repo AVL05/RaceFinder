@@ -50,7 +50,7 @@ def test_delete_all_is_rejected_while_a_folder_is_importing(client, settings, mo
         assert time.time() < deadline
         time.sleep(0.05)
     assert_library_is_consistent(client, settings, 3)
-    assert client.post("/api/photos/delete-all", json=DELETE_ALL).json() == {"deleted": 3}
+    assert client.post("/api/photos/delete-all", json=DELETE_ALL).json() == {"deleted": 3, "files_left": 0}
 
 
 def test_delete_all_is_rejected_while_photos_are_uploading(client, settings, monkeypatch):
@@ -65,7 +65,7 @@ def test_delete_all_is_rejected_while_photos_are_uploading(client, settings, mon
         hold.release.set()
         upload.join(30)
     assert_library_is_consistent(client, settings, 1)
-    assert client.post("/api/photos/delete-all", json=DELETE_ALL).json() == {"deleted": 1}
+    assert client.post("/api/photos/delete-all", json=DELETE_ALL).json() == {"deleted": 1, "files_left": 0}
 
 
 def test_photos_cannot_be_added_while_everything_is_being_deleted(client, settings, monkeypatch, tmp_path):

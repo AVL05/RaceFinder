@@ -39,6 +39,16 @@ def safe_name(name: str) -> str:
     return name[:200] or "foto"
 
 
+RESERVED_NAMES = {"con", "prn", "aux", "nul", *(f"{p}{i}" for p in ("com", "lpt") for i in range(1, 10))}
+
+
+def portable_name(name: str) -> str:
+    """Nombre seguro para crear un archivo (carpeta o ZIP). En Windows, `a:b.jpg` escribiría en un flujo
+    alternativo y `CON.jpg` abriría un dispositivo."""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).rstrip(" .") or "foto"
+    return f"_{name}" if name.split(".")[0].strip().lower() in RESERVED_NAMES else name
+
+
 def original_path(settings, sha: str, ext: str) -> Path:
     if not re.fullmatch(r"[0-9a-f]{64}", sha) or ext not in settings.allowed_ext:
         raise ValueError("clave de archivo inválida")

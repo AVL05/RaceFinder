@@ -31,6 +31,7 @@ class Settings:
             ).split(",") if o
         ]
         self.allowed_hosts = ["localhost", "127.0.0.1", "[::1]"]
+        self.local_clients = {"127.0.0.1", "::1"}   # desde dónde se permite tocar carpetas del equipo
         self.frontend_dist = ROOT / "frontend" / "dist"
         # en desarrollo (pnpm run dev) la interfaz la sirve Vite; FastAPI solo da la API
         self.serve_ui = os.environ.get("RACEFINDER_DEV", "0") != "1"

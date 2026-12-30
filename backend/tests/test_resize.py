@@ -19,7 +19,9 @@ def reset():
 
 
 def natural(w=1800, h=1200):
-    return Image.fromarray(cv2.resize(cv2.imread("../frontend/e2e/.fixtures/cache/messi.jpg"), (w, h))[:, :, ::-1].copy())
+    """Ruido suavizado y ampliado: bordes y gradientes parecidos a una foto, sin depender de archivos externos."""
+    noise = np.random.default_rng(7).integers(0, 256, (h // 6, w // 6, 3), np.uint8)
+    return Image.fromarray(cv2.resize(cv2.GaussianBlur(noise, (5, 5), 0), (w, h), interpolation=cv2.INTER_CUBIC))
 
 
 def test_off_by_default_and_identical_to_pil_lanczos(monkeypatch):

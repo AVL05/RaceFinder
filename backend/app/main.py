@@ -3,12 +3,11 @@ import errno
 import csv
 import io
 import json
+import logging
 import os
 import subprocess
 import sys
 import time
-
-import numpy as np
 import re
 import shutil
 import sqlite3
@@ -18,24 +17,25 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import List, Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import __version__, imaging
 from . import faces as facemod
-from . import imaging
 from .bibs import BibConfig, similar_numbers
 from .catalog import ADD_TO_ALBUM, LibraryGate, album_clause, attach_photo, register_photo, require_album
 from .config import Settings
 from .importer import ImportJob
-from .origin import OriginGuardMiddleware
+from .origin import OriginGuardMiddleware, SecurityHeadersMiddleware
 from .evaluation import EvalRunner, TAGS, evaluate_search, split_for
-from .db import Database, write_transaction
+from .db import Database, purge_deleted, write_transaction
 from .worker import Worker
 
+log = logging.getLogger("racefinder.api")
 BIB_RE = re.compile(r"^\d{1,5}$")
 MIN_FREE_BYTES = 2 * 1024 ** 3   # por debajo, no se aceptan más fotos
 
@@ -159,13 +159,22 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         for p in settings.tmp.glob("*.part"):  # limpieza de temporales
             p.unlink(missing_ok=True)
 
-    app = FastAPI(title="RaceFinder", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="RaceFinder", version=__version__, lifespan=lifespan)
     app.state.settings, app.state.db, app.state.worker = settings, db, worker
     app.state.evaluator = evaluator
     app.add_middleware(OriginGuardMiddleware, allowed_origins=settings.cors_origins)  # tras validar el host
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Content-Type"])
+    app.add_middleware(SecurityHeadersMiddleware)
+
+    def host_only(request: Request):
+        """Elegir, leer o escribir carpetas del equipo solo se permite desde el propio equipo. Con --network,
+        el proxy anota la IP real en X-Forwarded-For y Uvicorn la refleja en request.client."""
+        if request.client is None or request.client.host not in settings.local_clients:
+            raise HTTPException(403, "Solo se puede hacer desde el ordenador que ejecuta RaceFinder")
+
+    HOST_ONLY = [Depends(host_only)]
 
     def photo_row(r, bibs=None):
         d = {"id": r["id"], "v": r["sha256"][:12], "name": r["original_name"], "size": r["size"], "width": r["width"], "height": r["height"],
@@ -288,7 +297,7 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "ocr_engine": worker.reader.engine_name, "ocr_device": worker.reader.device,
+        return {"status": "ok", "version": __version__, "ocr_engine": worker.reader.engine_name, "ocr_device": worker.reader.device,
                 "face_device": worker.face_engine.device,
                 "workers": worker.n_workers, "workers_auto": worker.workers_auto}
 
@@ -361,14 +370,17 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
                 continue
             created = False
             try:
-                created = imaging.commit_original(settings, meta)
-                imaging.make_thumb(settings, meta["sha256"], meta["ext"])
-                photo_id, added = register_photo(c, meta, name, album)
+                with gate.hold(meta["sha256"]):
+                    created = imaging.commit_original(settings, meta)
+                    imaging.make_thumb(settings, meta["sha256"], meta["ext"])
+                    photo_id, added = register_photo(c, meta, name, album)
                 results.append({"name": name, "status": "added" if added else "duplicate", "id": photo_id})
             except Exception as e:
                 if created:  # sin fila en la BD no hay quien lo borre: se limpia para no acumular huérfanos
-                    imaging.original_path(settings, meta["sha256"], meta["ext"]).unlink(missing_ok=True)
-                    imaging.thumb_path(settings, meta["sha256"]).unlink(missing_ok=True)
+                    gate.discard_if_unused(c, meta["sha256"], lambda: (
+                        imaging.original_path(settings, meta["sha256"], meta["ext"]).unlink(missing_ok=True),
+                        imaging.thumb_path(settings, meta["sha256"]).unlink(missing_ok=True)))
+                Path(meta["tmp_path"]).unlink(missing_ok=True)
                 results.append({"name": name, "status": "rejected", "error": f"{type(e).__name__}"})
         worker.kick()
         return {"results": results}
@@ -482,30 +494,32 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
                             headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
     def remove_files(r):
-        imaging.original_path(settings, r["sha256"], r["ext"]).unlink(missing_ok=True)
-        imaging.thumb_path(settings, r["sha256"]).unlink(missing_ok=True)
-        imaging.preview_path(settings, r["sha256"]).unlink(missing_ok=True)
-        for c in (settings.crops / r["sha256"][:2]).glob(f"{r['sha256']}_*.jpg"):
-            c.unlink(missing_ok=True)
+        """Devuelve cuántos archivos no se han podido borrar (p. ej. abiertos en otro programa)."""
+        left = 0
+        paths = [imaging.original_path(settings, r["sha256"], r["ext"]), imaging.thumb_path(settings, r["sha256"]),
+                 imaging.preview_path(settings, r["sha256"]),
+                 *(settings.crops / r["sha256"][:2]).glob(f"{r['sha256']}_*.jpg")]
+        for p in paths:
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                log.warning("No se pudo borrar un archivo de la biblioteca: %s", p.name)
+                left += 1
+        return left
 
     def remove_photos(rows):
         """Un solo COMMIT para todas (con 20.000 fotos, uno por foto tardaría minutos); los archivos, después."""
         c = db.conn()
-        c.execute("BEGIN")
-        try:
-            for r in rows:
-                c.execute("DELETE FROM photos WHERE id=?", (r["id"],))
-            c.execute("COMMIT")
-        except BaseException:
-            c.execute("ROLLBACK")
-            raise
-        for r in rows:
-            remove_files(r)
+        with write_transaction(c):
+            c.executemany("DELETE FROM photos WHERE id=?", ((r["id"],) for r in rows))
+        left = []
+        for r in rows:  # si la misma foto se está importando otra vez, sus archivos se conservan
+            gate.discard_if_unused(c, r["sha256"], lambda: left.append(remove_files(r)))
+        return sum(left)
 
     @app.delete("/api/photos/{pid}")
     def delete_photo(pid: int):
-        remove_photos([get_photo(pid)])
-        return {"deleted": pid}
+        return {"deleted": pid, "files_left": remove_photos([get_photo(pid)])}
 
     @app.post("/api/photos/delete")
     def delete_many(body: IdsBody):
@@ -514,8 +528,8 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         for k in range(0, len(ids), 500):
             chunk = ids[k:k + 500]
             rows += db.conn().execute(f"SELECT * FROM photos WHERE id IN ({','.join('?' * len(chunk))})", chunk).fetchall()
-        remove_photos(rows)
-        return {"deleted": len(rows)}
+        left = remove_photos(rows)
+        return {"deleted": len(rows), "files_left": left}
 
     class Fingerprint(BaseModel):
         size: int
@@ -563,6 +577,8 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         caras y etiquetas de evaluación. No toca los archivos de origen del usuario ni los ajustes."""
         if body.confirm != "ELIMINAR":
             raise HTTPException(422, 'Escribe "ELIMINAR" para confirmar')
+        if evaluator.state["running"]:
+            raise HTTPException(409, "Espera a que termine la evaluación antes de eliminar las fotos")
         with gate.wipe() as free:
             if not free:
                 raise HTTPException(409, "Espera a que termine la importación antes de eliminar las fotos")
@@ -579,18 +595,22 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
             c = db.conn()
             n = c.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
             c.execute("DELETE FROM photos")  # en cascada: dorsales, caras y etiquetas de evaluación
-            for d in (settings.originals, settings.thumbs, settings.previews, settings.crops, settings.tmp):
+            dirs = (settings.originals, settings.thumbs, settings.previews, settings.crops, settings.tmp)
+            for d in dirs:
                 for sub in d.iterdir():
                     if sub.is_dir():
                         shutil.rmtree(sub, ignore_errors=True)
                     else:
-                        sub.unlink(missing_ok=True)
-            c.execute("VACUUM")
-            c.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # sin copias de los datos borrados en el diario
+                        try:
+                            sub.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+            left = sum(1 for d in dirs for p in d.rglob("*") if p.is_file())
+            purge_deleted(c)  # sin copias de los datos borrados en el diario
         finally:
             if not was_paused:
                 worker.resume()
-        return {"deleted": n}
+        return {"deleted": n, "files_left": left}
 
     # ---------- importar una carpeta del disco (rápido: lo lee el servidor, no el navegador) ----------
     importer = ImportJob(db, settings, on_done=worker.kick, gate=gate)
@@ -603,7 +623,7 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         r = db.conn().execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         return r["value"] if r else ""
 
-    @app.post("/api/system/pick-folder")
+    @app.post("/api/system/pick-folder", dependencies=HOST_ONLY)
     def pick_folder(body: PickFolderBody):
         """Abre el selector de carpetas del sistema (RaceFinder corre en tu propio equipo). Devuelve la ruta o null."""
         code = ("import sys, tkinter as tk\nfrom tkinter import filedialog as fd\n"
@@ -623,7 +643,7 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
             set_pref("last_pick_dir", path)
         return {"path": path or None}
 
-    @app.post("/api/import/folder")
+    @app.post("/api/import/folder", dependencies=HOST_ONLY)
     def import_folder(body: ImportFolderBody):
         require_album(db.conn(), body.album)
         if shutil.disk_usage(settings.data_dir).free < MIN_FREE_BYTES:
@@ -810,6 +830,10 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         rows = db.conn().execute(f"SELECT * FROM photos WHERE id IN ({q})", ids).fetchall()
         if not rows:
             raise HTTPException(404, "Ninguna foto encontrada")
+        # se comprueba antes de empezar a enviar: después ya no se puede avisar y el ZIP llegaría truncado
+        missing = sum(not imaging.original_path(settings, r["sha256"], r["ext"]).is_file() for r in rows)
+        if missing:
+            raise HTTPException(409, f"Faltan {missing} originales en la biblioteca. Vuelve a importarlos.")
 
         class Sink:
             """Destino no posicionable: zipfile escribe con descriptores de datos y se emite en streaming."""
@@ -830,10 +854,11 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
             sink, used = Sink(), set()
             with zipfile.ZipFile(sink, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
                 for r in rows:
-                    name, i = r["original_name"], 1
+                    original = imaging.portable_name(r["original_name"])
+                    name, i = original, 1
                     while name.lower() in used:
-                        stem, dot, ext = r["original_name"].rpartition(".")
-                        name = f"{stem or r['original_name']}_{i}{dot}{ext}" if dot else f"{r['original_name']}_{i}"
+                        stem, dot, ext = original.rpartition(".")
+                        name = f"{stem or original}_{i}{dot}{ext}" if dot else f"{original}_{i}"
                         i += 1
                     used.add(name.lower())
                     src = imaging.original_path(settings, r["sha256"], r["ext"])
@@ -868,7 +893,7 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
                 dest.unlink(missing_ok=True)
                 raise
 
-    @app.post("/api/export/save")
+    @app.post("/api/export/save", dependencies=HOST_ONLY)
     def export_save(body: SaveBody):
         """Copia los originales a una carpeta de tu disco (sin ZIP ni descarga del navegador).
         No sobrescribe: si ya hay un archivo con ese nombre y distinto contenido, añade _1, _2…"""
@@ -896,9 +921,10 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         failed = []
         for r in rows:
             src = imaging.original_path(settings, r["sha256"], r["ext"])
-            stem, dot, ext = r["original_name"].rpartition(".")
-            stem, ext = (stem, "." + ext) if dot else (r["original_name"], "")
-            name, i = r["original_name"], 1
+            original = imaging.portable_name(r["original_name"])
+            stem, dot, ext = original.rpartition(".")
+            stem, ext = (stem, "." + ext) if dot else (original, "")
+            name, i = original, 1
             tmp = None
             try:
                 while True:
@@ -1022,17 +1048,16 @@ def create_app(settings: Settings = None, reader=None, start_worker=True) -> Fas
         """Borra todos los datos faciales derivados (vectores y recortes) y desactiva la función."""
         c = db.conn()
         with write_transaction(c):
-            rows = c.execute("SELECT f.bbox, p.sha256 FROM faces f JOIN photos p ON p.id=f.photo_id").fetchall()
+            n = c.execute("SELECT COUNT(*) FROM faces").fetchone()[0]
             c.execute("DELETE FROM faces")
             c.execute("UPDATE photos SET face_status='pending'")
             c.execute("INSERT INTO settings(key,value) VALUES('faces_enabled','False') ON CONFLICT(key) DO UPDATE SET value='False'")
             c.execute("DELETE FROM settings WHERE key='faces_consent_at'")
-        for r in rows:
-            x0, y0, x1, y1 = json.loads(r["bbox"])
-            (settings.crops / r["sha256"][:2] / f"{r['sha256']}_{x0}_{y0}_{x1}_{y1}.jpg").unlink(missing_ok=True)
-        c.execute("VACUUM")                          # reescribe el archivo sin las páginas liberadas
-        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # y vacía el diario WAL, que conservaría copias
-        return {"deleted": len(rows)}
+        # todos los recortes: también los de caras de análisis anteriores (los de dorsal se regeneran al verlos)
+        shutil.rmtree(settings.crops, ignore_errors=True)
+        settings.crops.mkdir(parents=True, exist_ok=True)
+        left = sum(1 for p in settings.crops.rglob("*") if p.is_file())
+        return {"deleted": n, "files_left": left, "compacted": purge_deleted(c)}
 
     # ---------- evaluación ----------
     @app.get("/api/eval/summary")

@@ -146,14 +146,16 @@ class ImportJob:
                 return
             if shutil.disk_usage(s.data_dir).free < MIN_FREE_BYTES:
                 raise OSError(errno.ENOSPC, "disco lleno")
-            created = imaging.commit_from_path(s, meta)
-            imaging.make_thumb(s, meta["sha256"], meta["ext"])
-            _, added = register_photo(c, meta, name, album)
+            with self.gate.hold(meta["sha256"]):
+                created = imaging.commit_from_path(s, meta)
+                imaging.make_thumb(s, meta["sha256"], meta["ext"])
+                _, added = register_photo(c, meta, name, album)
             self._bump(**({"added": 1} if added else {"duplicate": 1}), **({created: 1} if created else {}))
         except Exception as e:
             if meta and created:            # sin fila en la BD nadie la borraría: no se dejan huérfanos
-                imaging.original_path(s, meta["sha256"], meta["ext"]).unlink(missing_ok=True)
-                imaging.thumb_path(s, meta["sha256"]).unlink(missing_ok=True)
+                self.gate.discard_if_unused(c, meta["sha256"], lambda: (
+                    imaging.original_path(s, meta["sha256"], meta["ext"]).unlink(missing_ok=True),
+                    imaging.thumb_path(s, meta["sha256"]).unlink(missing_ok=True)))
             if isinstance(e, OSError) and e.errno == errno.ENOSPC:
                 self._cancel.set()
                 with self._lock:

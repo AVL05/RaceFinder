@@ -32,6 +32,7 @@ def make_image(texts=(), size=(1600, 1000), fmt="JPEG", seed=0):
 def settings(tmp_path):
     s = Settings(data_dir=tmp_path / "data")
     s.allowed_hosts = s.allowed_hosts + ["testserver"]  # TestClient usa este host
+    s.local_clients = s.local_clients | {"testclient"}
     return s
 
 

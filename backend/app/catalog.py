@@ -1,4 +1,5 @@
 import threading
+from collections import Counter
 from contextlib import contextmanager
 
 from fastapi import HTTPException
@@ -14,6 +15,26 @@ class LibraryGate:
         self._lock = threading.Lock()
         self._adding = 0
         self._wiping = False
+        self._holds = Counter()   # hashes que una alta está publicando: sus archivos no se borran
+
+    @contextmanager
+    def hold(self, sha):
+        """Protege los archivos de `sha` entre que se guardan y queda creada su fila."""
+        with self._lock:
+            self._holds[sha] += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._holds[sha] -= 1
+                if not self._holds[sha]:
+                    del self._holds[sha]
+
+    def discard_if_unused(self, conn, sha, remove):
+        """Ejecuta `remove` solo si ninguna fila ni alta en curso usa `sha`."""
+        with self._lock:
+            if not self._holds[sha] and not conn.execute("SELECT 1 FROM photos WHERE sha256=?", (sha,)).fetchone():
+                remove()
 
     def begin_add(self) -> bool:
         """False si se está borrando todo. Cada True exige un end_add()."""
