@@ -136,7 +136,11 @@ function Shell() {
     if (upload?.running) { toast('Espera a que termine la importación en curso', 'warn'); return }
     let path
     try { ({ path } = await api.pickFolder('Elige la carpeta con las fotos')) }
-    catch { dirAlbum.current = album; dirRef.current.click(); return }
+    catch (e) {
+      // desde otro equipo (403) se usa el selector del navegador, que sube las fotos de este dispositivo
+      if (e.status === 403) toast('Elige fotos de este dispositivo: las carpetas del ordenador anfitrión solo se abren desde él')
+      dirAlbum.current = album; dirRef.current.click(); return
+    }
     if (!path) return
     try { setUpload(fromServer(await api.importFolder(path, album))) } catch (e) { toast(e.message, 'error') }
   }
@@ -213,7 +217,7 @@ function Shell() {
             <button onClick={pickFiles} className="rf-button rf-button-primary" aria-label="Añadir fotos" title="Añadir fotos">
               <Upload size={17} aria-hidden /><span className="rf-header-label">Añadir fotos</span>
             </button>
-            <SettingsPanel onWiped={() => searchFor('')} onChanged={refreshLibrary} onOpenEval={() => setView('eval')} />
+            <SettingsPanel importing={upload?.running} onWiped={() => searchFor('')} onChanged={refreshLibrary} onOpenEval={() => setView('eval')} />
             <input ref={fileRef} type="file" multiple accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden onChange={(e) => { doUpload([...e.target.files], fileAlbum.current); e.target.value = ''; fileAlbum.current = undefined }} />
             <input ref={dirRef} type="file" webkitdirectory="" directory="" multiple hidden onChange={(e) => { doUpload([...e.target.files], dirAlbum.current); e.target.value = ''; dirAlbum.current = null }} />
           </div>
@@ -236,7 +240,7 @@ function Shell() {
 
       {offline && (
         <div role="alert" className="mx-auto mt-4 flex w-[calc(100%-2rem)] max-w-[1536px] flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm">
-          <p><AlertTriangle size={16} className="mr-2 inline-block text-red-300" aria-hidden /> No se puede contactar con RaceFinder. Comprueba que la terminal con <code>pnpm run dev</code> sigue abierta.</p>
+          <p><AlertTriangle size={16} className="mr-2 inline-block text-red-300" aria-hidden /> No se puede contactar con RaceFinder. Comprueba que la ventana desde la que lo arrancaste sigue abierta.</p>
           <button onClick={refresh} className="flex shrink-0 items-center gap-1 underline"><RefreshCw size={14} aria-hidden /> Reintentar</button>
         </div>
       )}

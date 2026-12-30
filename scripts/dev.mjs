@@ -1,5 +1,5 @@
 // pnpm run dev  ->  prepara lo que falte (entorno Python, dependencias) y arranca API + interfaz.
-// pnpm run dev --network -> permite abrir la interfaz desde otros dispositivos de la red.
+// --network (con dev o start) -> permite abrir la interfaz compilada desde otros dispositivos de la red.
 // pnpm run start -> igual, pero sirve la interfaz compilada desde la API (sin recarga en caliente).
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -7,14 +7,16 @@ import fs from 'node:fs'
 import net from 'node:net'
 import { networkInterfaces } from 'node:os'
 import path from 'node:path'
+import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BACKEND = path.join(ROOT, 'backend')
 const FRONTEND = path.join(ROOT, 'frontend')
 const VENV_PY = path.join(BACKEND, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
-const PROD = process.argv.includes('--prod')
 const NETWORK = process.argv.includes('--network')
+// Hacia la red solo se sirve la interfaz compilada: el servidor de desarrollo expone código y herramientas.
+const PROD = process.argv.includes('--prod') || NETWORK
 const isWin = process.platform === 'win32'
 
 const c = { dim: '\x1b[2m', red: '\x1b[31m', green: '\x1b[32m', yellow: '\x1b[33m', cyan: '\x1b[36m', mag: '\x1b[35m', bold: '\x1b[1m', reset: '\x1b[0m' }
@@ -30,15 +32,17 @@ function run(cmd, args, opts = {}) {
 }
 const VITE = path.join(FRONTEND, 'node_modules', 'vite', 'bin', 'vite.js')
 
+// RapidOCR 1.4.4 no publica versiones para Python 3.13 o posterior.
+const PY_CHECK = 'import sys;print(sys.version_info[:2]==(3,12), sys.executable)'
 function findSystemPython() {
   const local = process.env.LOCALAPPDATA || ''
   const candidates = [
-    ...['313', '312'].map((v) => [path.join(local, 'Programs', 'Python', `Python${v}`, 'python.exe'), []]),
-    ['py', ['-3.12']], ['py', ['-3']], ['python3', []], ['python', []],
+    [path.join(local, 'Programs', 'Python', 'Python312', 'python.exe'), []],
+    ['py', ['-3.12']], ['python3.12', []], ['python3', []], ['python', []],
   ]
   for (const [cmd, pre] of candidates) {
     if (path.isAbsolute(cmd) && !fs.existsSync(cmd)) continue
-    const r = spawnSync(cmd, [...pre, '-c', 'import sys;print(sys.version_info[:2]>=(3,12), sys.executable)'], { encoding: 'utf-8', shell: false })
+    const r = spawnSync(cmd, [...pre, '-c', PY_CHECK], { encoding: 'utf-8', shell: false })
     if (r.status === 0 && r.stdout.startsWith('True') && !r.stdout.includes('WindowsApps')) return [cmd, pre]
   }
   return null
@@ -47,9 +51,12 @@ function findSystemPython() {
 function ensurePython() {
   if (!fs.existsSync(VENV_PY)) {
     const py = findSystemPython()
-    if (!py) fail('No encuentro Python 3.12 o posterior. Instala Python 3.12 con winget install Python.Python.3.12 --scope user')
+    if (!py) fail('No encuentro Python 3.12 (3.13 y posteriores no sirven todavía). Instálalo con: winget install Python.Python.3.12 --scope user')
     log('Creando entorno Python (solo la primera vez)…')
     run(py[0], [...py[1], '-m', 'venv', path.join(BACKEND, '.venv')])
+  }
+  if (!spawnSync(VENV_PY, ['-c', PY_CHECK], { encoding: 'utf-8' }).stdout?.startsWith('True')) {
+    fail('El entorno backend/.venv no funciona o no es de Python 3.12. Borra esa carpeta (no contiene fotos) y vuelve a arrancar.')
   }
   const req = path.join(BACKEND, 'requirements.txt')
   const stamp = path.join(BACKEND, '.venv', '.racefinder-req')
@@ -58,7 +65,8 @@ function ensurePython() {
     log('Instalando dependencias de Python (solo cuando cambian)…')
     run(VENV_PY, ['-m', 'pip', 'install', '--disable-pip-version-check', '-q', '-r', req])
     fs.writeFileSync(stamp, hash)
-    fs.rmSync(GPU_STAMP, { force: true }) // pip ha vuelto a poner el onnxruntime de CPU: hay que repetir el cambio a GPU
+    // pip ha vuelto a poner el onnxruntime de CPU: hay que repetir el cambio a GPU (sin volver a preguntar)
+    if (fs.existsSync(GPU_STAMP) && /^[0-9a-f]{64}$/.test(fs.readFileSync(GPU_STAMP, 'utf-8'))) fs.writeFileSync(GPU_STAMP, 'reinstall')
   }
 }
 
@@ -76,15 +84,32 @@ function detectGpuRequirements() {
   return null
 }
 
-function ensureGpu() {
+// La descarga de GPU ocupa varios GB: se pregunta antes. RACEFINDER_GPU=1 la acepta sin preguntar.
+async function confirmGpu(name) {
+  if (!process.stdin.isTTY) return false
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  const answer = await rl.question(`GPU detectada. ¿Descargar ONNX Runtime para ${name}? Puede ocupar varios GB. [s/N] `)
+  rl.close()
+  return /^\s*(s|sí|si|y|yes)\s*$/i.test(answer)
+}
+
+async function ensureGpu() {
   const want = detectGpuRequirements()
   if (!want) return
   const reqFile = path.join(BACKEND, want.file)
   const hash = createHash('sha256').update(fs.readFileSync(reqFile)).digest('hex')
   const prev = fs.existsSync(GPU_STAMP) ? fs.readFileSync(GPU_STAMP, 'utf-8') : ''
   if (prev === hash) return
-  if (prev === `failed-${hash}`) { log(`${c.yellow}La GPU no se pudo instalar la última vez; se usa la CPU. Bórrala con: del backend\\.venv\\.racefinder-gpu para reintentar.${c.reset}`); return }
-  log(`GPU detectada: instalando ONNX Runtime para ${want.name} (descarga de unos GB, solo la primera vez)…`)
+  if (prev === `failed-${hash}` && process.env.RACEFINDER_GPU !== '1') { log(`${c.yellow}La GPU no se pudo instalar la última vez; se usa la CPU. Bórrala con: del backend\\.venv\\.racefinder-gpu para reintentar.${c.reset}`); return }
+  const forced = ['1', 'si', 'sí', 'yes', 'on'].includes((process.env.RACEFINDER_GPU || '').toLowerCase())
+  const consented = forced || prev === 'reinstall' || /^[0-9a-f]{64}$/.test(prev)
+  if (!consented && prev === 'declined') return
+  if (!consented && !(await confirmGpu(want.name))) {
+    if (process.stdin.isTTY) fs.writeFileSync(GPU_STAMP, 'declined')
+    log(`${c.yellow}Se usa la CPU. Para instalar la GPU más adelante, arranca con RACEFINDER_GPU=1.${c.reset}`)
+    return
+  }
+  log(`Instalando ONNX Runtime para ${want.name}…`)
   const pip = (args) => spawnSync(VENV_PY, ['-m', 'pip', '--disable-pip-version-check', ...args], { stdio: 'inherit' }).status === 0
   pip(['uninstall', '-y', 'onnxruntime', 'onnxruntime-gpu', 'onnxruntime-directml', '-q'])
   if (pip(['install', '-q', '-r', reqFile])) {
@@ -100,7 +125,7 @@ function ensureGpu() {
 function ensureNode() {
   if (!fs.existsSync(VITE)) {
     log('Instalando dependencias de la interfaz…')
-    run('pnpm', ['install'], { cwd: ROOT })
+    run('pnpm', ['install', '--frozen-lockfile'], { cwd: ROOT })
   }
 }
 
@@ -176,7 +201,7 @@ process.on('SIGTERM', () => stop(0))
 
 // ---------------------------------------------------------------------------
 ensurePython()
-ensureGpu()
+await ensureGpu()
 ensureNode()
 
 const apiPort = await freePort(Number(process.env.RACEFINDER_API_PORT_START) || 8000)
@@ -212,20 +237,26 @@ if (!PROD) {
   })
 }
 
-if (PROD) {
+if (NETWORK) {
+  // On Windows, a wildcard bind can succeed even if the port is taken on a specific IP.
+  const hosts = isWin
+    ? [...Object.values(networkInterfaces()).flat().filter(({ family }) => family === 'IPv4').map(({ address }) => address), '0.0.0.0']
+    : ['0.0.0.0']
+  const webPort = await freePort(4173, hosts)
+  start('web', c.green, process.execPath, [VITE, 'preview', '--host', '0.0.0.0', '--port', String(webPort), '--strictPort', ...(process.env.RACEFINDER_NO_OPEN ? [] : ['--open'])], {
+    cwd: FRONTEND, env: { RACEFINDER_API_PORT: String(apiPort) },
+  })
+  log(`${c.green}${c.bold}Abre → http://127.0.0.1:${webPort}${c.reset}  (Ctrl+C para salir)`)
+  log(`${c.yellow}Modo red: sin contraseña. Cualquiera en tu red puede ver y borrar la biblioteca.${c.reset}`)
+} else if (PROD) {
   log(`${c.green}${c.bold}Listo → http://127.0.0.1:${apiPort}${c.reset}  (Ctrl+C para salir)`)
   if (!process.env.RACEFINDER_NO_OPEN) {
   const opener = isWin ? ['cmd', ['/c', 'start', '', `http://127.0.0.1:${apiPort}`]] : ['xdg-open', [`http://127.0.0.1:${apiPort}`]]
   spawn(opener[0], opener[1], { stdio: 'ignore', detached: true }).unref()
   }
 } else {
-  const webHost = NETWORK ? '0.0.0.0' : '127.0.0.1'
-  // On Windows, a wildcard bind can succeed even if the port is taken on a specific IP.
-  const webHosts = NETWORK && isWin
-    ? [...Object.values(networkInterfaces()).flat().filter(({ family }) => family === 'IPv4').map(({ address }) => address), webHost]
-    : [webHost]
-  const webPort = await freePort(5173, webHosts)
-  start('web', c.green, process.execPath, [VITE, '--host', webHost, '--port', String(webPort), '--strictPort', ...(process.env.RACEFINDER_NO_OPEN ? [] : ['--open'])], {
+  const webPort = await freePort(5173)
+  start('web', c.green, process.execPath, [VITE, '--host', '127.0.0.1', '--port', String(webPort), '--strictPort', ...(process.env.RACEFINDER_NO_OPEN ? [] : ['--open'])], {
     cwd: FRONTEND, env: { RACEFINDER_API_PORT: String(apiPort) },
   })
   log(`${c.green}${c.bold}Abre → http://127.0.0.1:${webPort}${c.reset}  (Ctrl+C para salir)`)

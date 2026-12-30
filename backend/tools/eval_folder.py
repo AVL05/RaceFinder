@@ -18,7 +18,6 @@ Las métricas de 'test' son la validación final: no ajustes parámetros miránd
 import argparse
 import hashlib
 import json
-import sqlite3
 import statistics
 import sys
 import time

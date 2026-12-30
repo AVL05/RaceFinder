@@ -245,10 +245,13 @@ export default function Library({ album, albums, q, similar, setSimilar, stats: 
       toast(`${plural(r.saved, 'foto guardada', 'fotos guardadas')} en ${r.dest}${r.skipped ? ` · ${r.skipped} ya estaban` : ''}${r.failed.length ? ` · ${r.failed.length} con error` : ''}`, r.failed.length ? 'warn' : 'ok')
     } catch (e) { toast(e.message, 'error') } finally { setBusy('') }
   }
+  const removedToast = (ok, r) => r.files_left
+    ? toast(`${ok}, pero ${r.files_left} archivos estaban en uso y siguen en la carpeta de datos`, 'warn')
+    : toast(ok, 'ok')
   const removeSel = async () => {
     if (!window.confirm(`¿Quitar ${selected.size} foto(s) de RaceFinder? Tus archivos originales en el disco no se tocan.`)) return
     setBusy('delete')
-    try { await api.removeMany([...selected.keys()]); setSelected(new Map()); toast('Fotos quitadas', 'ok'); await reloadAll() }
+    try { const r = await api.removeMany([...selected.keys()]); setSelected(new Map()); removedToast('Fotos quitadas', r); await reloadAll() }
     catch (e) { toast(e.message, 'error') } finally { setBusy('') }
   }
 
@@ -266,7 +269,7 @@ export default function Library({ album, albums, q, similar, setSimilar, stats: 
   const card = (p, style) => <Card key={p.id} p={p} q={q} face={faceById.get(p.id)} selected={selected.has(p.id)} selecting={selecting} style={style} onClick={cardClick} onToggle={cardToggle} onFavorite={cardFavorite} />
   const pending = (stats?.ocr?.pending || 0) + (stats?.ocr?.processing || 0)
   const suggestions = q && results?.length === 0 ? index.filter((b) => similarTo(q, b.number)).slice(0, 8) : []
-  const counts = { all: stats?.photos, with_bib: stats?.with_bib, no_bib: stats ? Math.max(0, (stats.ocr.done || 0) - stats.with_bib) : undefined,
+  const counts = { all: stats?.photos, with_bib: stats?.with_bib, no_bib: stats?.no_bib,
     favorites: stats?.favorites, review: stats?.needs_review, pending, error: stats?.ocr?.error || 0 }
   const filters = FILTERS.filter(([id]) => (id !== 'pending' && id !== 'error') || counts[id] > 0 || id === filter)
   const moveFilter = (e) => {
@@ -470,7 +473,7 @@ export default function Library({ album, albums, q, similar, setSimilar, stats: 
           onDelete={async (id) => {
             const idx = viewList.findIndex((p) => p.id === id)
             const next = viewList[idx + 1] ?? viewList[idx - 1]
-            try { await api.remove(id); setViewList((l) => l.filter((p) => p.id !== id)); setOpen(next ? next.id : null); toast('Foto quitada', 'ok'); await reloadAll() } catch (e) { toast(e.message, 'error') }
+            try { const r = await api.remove(id); setViewList((l) => l.filter((p) => p.id !== id)); setOpen(next ? next.id : null); removedToast('Foto quitada', r); await reloadAll() } catch (e) { toast(e.message, 'error') }
           }} />
       )}
     </div>

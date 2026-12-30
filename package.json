@@ -1,7 +1,7 @@
 {
   "name": "racefinder",
   "private": true,
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "Encuentra tus fotos de carreras por dorsal, en local.",
   "type": "module",
   "packageManager": "pnpm@12.16.1",

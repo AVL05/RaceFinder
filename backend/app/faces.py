@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from .device import resolve_face_device
+from .device import Serialized, resolve_face_device
 from .resize import resize_rgb
 
 log = logging.getLogger("racefinder.faces")
@@ -95,6 +95,10 @@ class OrtFaceModels:
         if self.det.get_providers()[0] != wanted or self.rec.get_providers()[0] != wanted:
             raise RuntimeError(f"ONNX Runtime no activó {wanted} para las caras (usa {self.det.get_providers()})")
         self.providers = self.det.get_providers()
+        # las sesiones se comparten entre hilos: DirectML exige turnos, CUDA y CPU no
+        self._run_det, self._run_rec = self.det.run, self.rec.run
+        if device == "dml":
+            self._run_det, self._run_rec = Serialized(self.det.run), Serialized(self.rec.run)
         self._det_in = self.det.get_inputs()[0].name
         self._rec_in = self.rec.get_inputs()[0].name
         self._det_out = [o.name for o in self.det.get_outputs()]
@@ -105,7 +109,7 @@ class OrtFaceModels:
         ph, pw = ((h - 1) // 32 + 1) * 32, ((w - 1) // 32 + 1) * 32  # el modelo exige múltiplos de 32 (relleno abajo/derecha)
         blob = np.zeros((1, 3, ph, pw), np.float32)
         blob[0, :, :h, :w] = bgr.transpose(2, 0, 1)
-        out = dict(zip(self._det_out, self.det.run(None, {self._det_in: blob})))
+        out = dict(zip(self._det_out, self._run_det(None, {self._det_in: blob})))
         rows = []
         for s in self.STRIDES:
             cols = pw // s
@@ -145,7 +149,7 @@ class OrtFaceModels:
 
     def embed(self, bgr, face):
         blob = cv2.dnn.blobFromImage(self.align(bgr, face), 1.0, (112, 112), (0, 0, 0), True, False)
-        return self.rec.run(None, {self._rec_in: blob})[0].ravel()
+        return self._run_rec(None, {self._rec_in: blob})[0].ravel()
 
 
 _ort_cache = {}

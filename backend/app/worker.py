@@ -39,7 +39,9 @@ class Worker:
         except ValueError:
             forced = None
         self.workers_auto = not forced
-        self.n_workers = max(1, min(MAX_WORKERS, forced or auto_workers(getattr(self.reader, "device", "cpu"))))
+        plan = getattr(self.reader, "plan", None)
+        recommended = plan.workers if plan is not None else auto_workers(getattr(self.reader, "device", "cpu"))
+        self.n_workers = max(1, min(MAX_WORKERS, forced or recommended))
         self.threads = []
         self._lock = threading.Lock()    # reclamar una foto y registrarla como activa es una sola operación
         self._active = set()
@@ -58,6 +60,9 @@ class Worker:
 
     def start(self):
         lower_priority()
+        plan = getattr(self.reader, "plan", None)
+        if self.workers_auto and plan is not None and plan.device != "cpu" and self.reader.device == "cpu":
+            self.n_workers = min(self.n_workers, auto_workers("cpu"))
         c = self.db.conn()
         c.execute("UPDATE photos SET ocr_status='pending' WHERE ocr_status='processing'")
         c.execute("UPDATE photos SET face_status='pending' WHERE face_status='processing'")

@@ -10,13 +10,15 @@ La 'confianza' es la puntuación del OCR, NO una probabilidad calibrada.
 """
 import logging
 import re
+import threading
 import cv2
 from dataclasses import dataclass, asdict, fields, replace
 
 import numpy as np
 from PIL import Image, ImageOps
 
-from .device import ocr_kwargs, resolve_ocr_device, session_providers
+from .device import ocr_kwargs, resolve_ocr_device, serialize_ocr, session_providers
+from .performance import detect_boxes, detect_plan, local_detector, open_ocr, profile_enabled
 from .resize import resize_rgb
 
 log = logging.getLogger("racefinder.bibs")
@@ -122,34 +124,63 @@ def similar_numbers(a: str, b: str) -> bool:
 class BibReader:
     engine_name = "rapidocr-onnx-ppocr"
 
-    def __init__(self, cfg=None, ocr=None, device=None):
+    def __init__(self, cfg=None, ocr=None, device=None, *, plan=None, optimized=None):
         self.cfg = cfg or BibConfig()
         self._ocr = ocr
-        self.device = device or resolve_ocr_device()  # 'cpu' | 'cuda' | 'dml'
+        self._device = device or (plan.device if plan is not None else resolve_ocr_device())
+        enabled = profile_enabled() if optimized is None else optimized
+        self.plan = plan
+        if self.plan is None and enabled and ocr is None:
+            self.plan = detect_plan(self._device)
+            self._device = self.plan.device
+        self.optimized = enabled and self.plan is not None
+        self._ocr_lock = threading.Lock()
+
+    @property
+    def device(self):
+        if self._ocr is not None and self.plan is not None and self._device != "cpu":
+            active = session_providers(self._ocr)
+            return self._device if active and active[0] != "CPUExecutionProvider" else "cpu"
+        return self._device
 
     def with_config(self, cfg):
         """Misma sesión ONNX (carga costosa), otros parámetros."""
-        return BibReader(cfg, ocr=self.ocr, device=self.device)
+        ocr = self.ocr
+        return BibReader(cfg, ocr=ocr, device=self.device, plan=self.plan, optimized=self.optimized)
 
     @property
     def ocr(self):
+        if self._ocr is not None:
+            return self._ocr
+        with self._ocr_lock:
+            return self._initialize_ocr()
+
+    def _initialize_ocr(self):
         if self._ocr is None:
             from rapidocr_onnxruntime import RapidOCR
-            self._ocr = RapidOCR(**ocr_kwargs(self.device))
-            if self.device != "cpu":
-                active = session_providers(self._ocr)
-                gpu_ep = {"cuda": "CUDAExecutionProvider", "dml": "DmlExecutionProvider"}[self.device]
+            ocr = (open_ocr(self.plan, lut=self.optimized) if self.plan is not None
+                   else RapidOCR(**ocr_kwargs(self._device)))
+            if self._device != "cpu":
+                active = session_providers(ocr)
+                gpu_ep = {"cuda": "CUDAExecutionProvider", "dml": "DmlExecutionProvider"}[self._device]
                 if gpu_ep in active:
                     log.info("OCR de dorsales en GPU (%s)", gpu_ep)
+                    if self._device == "dml" and self.plan is None:  # el perfil ya serializa sus sesiones
+                        serialize_ocr(ocr)
                 else:
                     # RapidOCR vuelve a CPU sin lanzar error si no puede cargar la GPU (p. ej. faltan DLL de CUDA)
                     log.warning("Se pidió GPU (%s) para el OCR pero ONNX Runtime usa %s: faltan librerías CUDA/cuDNN?",
-                                self.device, active or "CPU")
-                    self.device = "cpu"
+                                self._device, active or "CPU")
+                    self._device = "cpu"
+            self._ocr = ocr   # se publica ya preparado: la propiedad `ocr` lo lee sin cerrojo
         return self._ocr
 
+    def _ocr_for_call(self):
+        ocr = self.ocr
+        return local_detector(ocr) if getattr(ocr, "rf_detection_shortcut", False) is True else ocr
+
     def _run(self, arr_rgb, scale, offset, orig_h):
-        res, _ = self.ocr(np.ascontiguousarray(arr_rgb[:, :, ::-1]))
+        res, _ = self._ocr_for_call()(np.ascontiguousarray(arr_rgb[:, :, ::-1]))
         found = []
         for box, text, score in (res or []):
             score = float(score)
@@ -182,7 +213,11 @@ class BibReader:
     def _run2(self, arr_rgb, scale, offset, orig_h):
         c = self.cfg
         bgr = np.ascontiguousarray(arr_rgb[:, :, ::-1])
-        boxes, _ = self.ocr(bgr, use_det=True, use_cls=False, use_rec=False)
+        ocr = self.ocr
+        if self.optimized and getattr(ocr, "rf_detection_shortcut", False) is True:
+            boxes = detect_boxes(ocr, bgr)
+        else:
+            boxes, _ = self._ocr_for_call()(bgr, use_det=True, use_cls=False, use_rec=False)
         crops, metas = [], []
         for box in (boxes or []):
             xs = [pt[0] for pt in box]
@@ -201,8 +236,8 @@ class BibReader:
             return []
         # reconocimiento en lote (mucho más rápido que caja a caja)
         if c.use_cls:
-            crops, _, _ = self.ocr.text_cls(crops)
-        rec, _ = self.ocr.text_rec(crops)
+            crops, _, _ = ocr.text_cls(crops)
+        rec, _ = ocr.text_rec(crops)
         found = []
         for (x0, y0, x1, y1), (text, score) in zip(metas, rec):
             score = float(score)
@@ -216,7 +251,12 @@ class BibReader:
 
     def read(self, path) -> list:
         with Image.open(path) as im:
-            im = ImageOps.exif_transpose(im).convert("RGB")
+            if self.optimized:
+                ImageOps.exif_transpose(im, in_place=True)
+                if im.mode != "RGB":
+                    im = im.convert("RGB")
+            else:
+                im = ImageOps.exif_transpose(im).convert("RGB")
             W, H = im.size
             dets = []
             c = self.cfg

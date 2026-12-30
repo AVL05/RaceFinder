@@ -13,6 +13,7 @@ disponible, se avisa en el registro y se usa la CPU: nunca se interrumpe el proc
 """
 import logging
 import os
+import threading
 
 log = logging.getLogger("racefinder.device")
 
@@ -73,6 +74,32 @@ def ocr_kwargs(device):
     if device == "dml":
         return {"det_use_dml": True, "cls_use_dml": True, "rec_use_dml": True}
     return {}
+
+
+# DirectML: un único turno para todo el proceso. Con turnos por sesión (detector y reconocedor a la vez) la
+# inferencia se quedaba colgada con varios trabajadores.
+DML_LOCK = threading.Lock()
+
+
+class Serialized:
+    """Ejecuta la llamada con el turno de DirectML."""
+
+    def __init__(self, call):
+        self._call, self._lock = call, DML_LOCK
+
+    def __call__(self, *args, **kwargs):
+        with self._lock:
+            return self._call(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._call, name)
+
+
+def serialize_ocr(ocr):
+    for component, attr in (("text_det", "infer"), ("text_cls", "infer"), ("text_rec", "session")):
+        stage = getattr(ocr, component)
+        setattr(stage, attr, Serialized(getattr(stage, attr)))
+    return ocr
 
 
 def session_providers(ocr):

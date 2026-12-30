@@ -2,6 +2,10 @@
 
 Esta guía explica cómo medir RaceFinder con fotos etiquetadas localmente. Usa fotos que tengas permiso para procesar. Para medir la búsqueda facial, confirma también que tienes permiso para ese análisis. Mantén las fotos, etiquetas y bibliotecas fuera de Git.
 
+## Estado actual
+
+**No hay métricas sobre fotos reales**: falta un conjunto etiquetado. Están pendientes la precisión, la exhaustividad, el F1, la exactitud del dorsal completo y las tasas de falsos positivos y negativos. RaceFinder no entrena modelos, así que solo hay dos particiones: `tune` (ajuste) y `test` (validación final). Los conjuntos sintéticos de `backend/tools/synth.py` sirven para detectar regresiones entre configuraciones, no para describir la precisión.
+
 ## Preparar la muestra
 
 Incluye fotos con dorsales legibles, fotos con corredores sin dorsal legible y fotos sin dorsales, como público o carteles. Varía el tamaño, la luz, el ángulo y el número de corredores. Etiqueta antes de mirar el resultado del OCR para reducir el sesgo. Para comparar resultados, registra la versión, el modo, el dispositivo, el equipo y cuántas fotos hay en cada partición.
@@ -10,7 +14,7 @@ Cada foto se asigna de forma determinista según su SHA-256. Aproximadamente el 
 
 ## Evaluar una carpeta desde PowerShell
 
-Desde la raíz del repositorio, con `backend/.venv` preparado por el [primer arranque](../README.md#primer-arranque-en-windows), crea la plantilla en la carpeta de las fotos. El comando preserva una plantilla existente.
+Desde la raíz del repositorio, con `backend/.venv` preparado por el [primer arranque](../README.md#instalación), crea la plantilla en la carpeta de las fotos. El comando preserva una plantilla existente.
 
 ```powershell
 .\backend\.venv\Scripts\python.exe backend\tools\eval_folder.py plantilla 'D:\Fotos\Maraton'

@@ -1,4 +1,3 @@
-import os
 import time
 
 from .conftest import make_image

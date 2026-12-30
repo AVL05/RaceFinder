@@ -23,6 +23,7 @@ Con `pnpm start`, FastAPI sirve la interfaz compilada y la API desde el mismo or
 
 | Ruta | Responsabilidad |
 | --- | --- |
+| [backend/app/performance.py](../backend/app/performance.py), [origin.py](../backend/app/origin.py) | Perfil de rendimiento opcional; protección frente a otras webs. |
 | [scripts/dev.mjs](../scripts/dev.mjs) | Arranque, instalación de requisitos, selección de puertos y ciclo de vida de procesos. |
 | [backend/app/main.py](../backend/app/main.py) | API, validación, consultas, exportación y composición de componentes. |
 | [backend/app/db.py](../backend/app/db.py), [catalog.py](../backend/app/catalog.py) | Esquema, migraciones, transacciones y asociaciones de álbumes. |
@@ -63,6 +64,10 @@ Cada original se almacena una vez por contenido y puede aparecer en varios álbu
 
 ## Perímetro local
 
-El iniciador enlaza FastAPI a `127.0.0.1`. FastAPI valida el host y configura CORS para los orígenes locales previstos. El modo de red expone Vite como entrada en una LAN y reenvía solicitudes a la API local. RaceFinder carece de autenticación, separación por usuario y control de acceso por álbum.
+El iniciador enlaza FastAPI a `127.0.0.1`. FastAPI valida el host, configura CORS para los orígenes locales, rechaza las escrituras que llegan desde otras páginas web y añade cabeceras que impiden incrustar sus recursos. Con `--network`, `vite preview` sirve la interfaz compilada a la LAN y reenvía `/api` a la API local, anotando la IP real para que las operaciones sobre carpetas del anfitrión solo se acepten desde él. En desarrollo, el servidor de Vite solo escucha en el equipo y solo puede leer la carpeta de la interfaz y sus dependencias. RaceFinder carece de autenticación, separación por usuario y control de acceso por álbum.
+
+## Integridad y borrado
+
+Una foto se publica en tres pasos (archivo, miniatura y fila). Mientras dura, su hash queda reservado en `LibraryGate` para que un borrado simultáneo del mismo contenido no elimine el archivo. El borrado total excluye las altas. SQLite usa `secure_delete`, y tras los borrados masivos se compacta la base y se vacía el WAL.
 
 La instalación inicial obtiene dependencias y puede obtener paquetes de GPU. La función facial descarga los modelos oficiales si no están instalados y verifica su hash. Después de preparar el entorno y los modelos, el OCR y la búsqueda facial se ejecutan en el equipo sobre la biblioteca local. [API local](API.md) · [Acceso desde otro dispositivo](OPERATIONS.md#acceder-desde-otro-dispositivo)
