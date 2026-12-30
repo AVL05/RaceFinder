@@ -94,7 +94,7 @@ export default function SettingsPanel({ importing, onChanged, onOpenEval, onWipe
                       <button onClick={() => save({ ...s, faces_enabled: false }, 'Búsqueda por cara desactivada (los datos se conservan)')} className="text-xs text-ink-300 underline hover:text-white">Desactivar</button>
                       <button onClick={async () => {
                         if (!window.confirm('Se borrarán todos los datos faciales (vectores y recortes de caras) y se desactivará la búsqueda por cara. Tus fotos no se tocan.')) return
-                        try { const r = await api.deleteFaces(); setS({ ...s, faces_enabled: false }); toast(`Datos faciales borrados (${r.deleted} caras)`, 'ok'); onChanged?.() } catch (e) { toast(e.message, 'error') }
+                        try { const r = await api.deleteFaces(); setS({ ...s, faces_enabled: false }); toast(r.files_left || !r.compacted ? 'Datos faciales borrados, pero la limpieza no se completó: cierra RaceFinder, ábrelo y vuelve a borrar' : `Datos faciales borrados (${r.deleted} caras)`, r.files_left || !r.compacted ? 'warn' : 'ok'); onChanged?.() } catch (e) { toast(e.message, 'error') }
                       }} className="flex items-center gap-1 text-xs text-red-300 underline hover:text-red-200"><Trash2 size={12} aria-hidden /> Borrar todos los datos faciales</button>
                     </div>
                   </div>
@@ -147,7 +147,8 @@ function DeleteAllDialog({ count, onClose, onDone }) {
     setBusy(true)
     try {
       const r = await api.removeAll()
-      toast(r.deleted === 1 ? 'Se ha eliminado 1 foto' : `Se han eliminado ${r.deleted} fotos`, 'ok')
+      if (r.files_left) toast(`Fotos eliminadas, pero ${r.files_left} archivos estaban en uso y siguen en la carpeta de datos`, 'warn')
+      else toast(r.deleted === 1 ? 'Se ha eliminado 1 foto' : `Se han eliminado ${r.deleted} fotos`, 'ok')
       onDone()
     } catch (e) { toast(e.message, 'error'); setBusy(false) }
   }

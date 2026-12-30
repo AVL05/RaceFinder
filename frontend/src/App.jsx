@@ -136,7 +136,11 @@ function Shell() {
     if (upload?.running) { toast('Espera a que termine la importación en curso', 'warn'); return }
     let path
     try { ({ path } = await api.pickFolder('Elige la carpeta con las fotos')) }
-    catch { dirAlbum.current = album; dirRef.current.click(); return }
+    catch (e) {
+      // desde otro equipo (403) se usa el selector del navegador, que sube las fotos de este dispositivo
+      if (e.status === 403) toast('Elige fotos de este dispositivo: las carpetas del ordenador anfitrión solo se abren desde él')
+      dirAlbum.current = album; dirRef.current.click(); return
+    }
     if (!path) return
     try { setUpload(fromServer(await api.importFolder(path, album))) } catch (e) { toast(e.message, 'error') }
   }
