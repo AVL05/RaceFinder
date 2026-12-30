@@ -50,5 +50,7 @@ RaceFinder usa `rapidocr-onnxruntime` 1.4.4 (Apache-2.0) y los modelos PP-OCR qu
 ## Bibliotecas
 OpenCV (Apache-2.0), ONNX Runtime (MIT), FastAPI (MIT), Uvicorn (BSD-3-Clause), Pillow (MIT-CMU/HPND), NumPy (BSD-3-Clause), React (MIT), Vite (MIT), Tailwind CSS (MIT), Lucide (ISC y MIT para iconos derivados de Feather), Playwright (Apache-2.0, solo para pruebas). [Licencia y atribuciones de Lucide](https://github.com/lucide-icons/lucide/blob/main/LICENSE)
 
+RapidOCR usa además Shapely (BSD-3-Clause), pyclipper (MIT), PyYAML (MIT) y `opencv-python` (Apache-2.0, con componentes bajo sus propias licencias). RaceFinder no redistribuye estos paquetes: `pip` los descarga en tu equipo.
+
 ## Imágenes de demostración y prueba
 La foto de ejemplo de la interfaz fue generada para RaceFinder y se conserva en dos tamaños en `frontend/public/`. Las pruebas de navegador descargan `messi5.jpg` y `lena.jpg` de `opencv/opencv/samples/data` para generar fixtures funcionales. Esos archivos se descargan fuera del contenido versionado. [Preparación de fixtures](frontend/e2e/global-setup.js) · [Imágenes de ejemplo de OpenCV](https://github.com/opencv/opencv/tree/main/samples/data)

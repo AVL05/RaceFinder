@@ -10,6 +10,10 @@ Este registro recoge decisiones vigentes y las condiciones que conviene preserva
 | Reconocimiento de dorsal | RapidOCR con filtros de candidatos y mosaico opcional. | Los mosaicos ayudan cuando un dorsal ocupa poca superficie. La confianza, el recorte y la revisión permiten resolver números de carteles y lecturas dudosas. |
 | Ajustes de rango | El rango general o de álbum se aplica al consultar. | Cambiar el rango no obliga a releer fotos. Las decisiones manuales se preservan al reprocesar. |
 | Aceleración | CPU como camino base. CUDA y DirectML opcionales cuando están disponibles. | Permite ejecutar en equipos sin GPU compatible. Los tiempos y la calidad de lectura pueden cambiar con el proveedor y el redimensionado. |
+| DirectML | Un único turno de inferencia para todo el proceso. | Con turnos por sesión la inferencia se quedaba colgada con varios trabajadores. |
+| Perfil de rendimiento | Performance V2 es opcional y no cambia la configuración predeterminada. | Solo se ha medido en un equipo. [ADR](PERFORMANCE-V2-ADR.md) |
+| Modo red | Interfaz compilada, nunca el servidor de desarrollo. | El servidor de desarrollo permitía leer archivos del repositorio, incluida la biblioteca. |
+| Dependencias | Python 3.12 y versiones fijadas. | RapidOCR 1.4.4 no admite 3.13; una instalación reproducible evita cambios silenciosos. |
 | Exportación | Original o ZIP en streaming con `ZIP_STORED`. | Preserva los bytes de origen y evita ensamblar la descarga completa antes de enviarla. |
 | Verificación | pytest y Playwright contra un servidor real con biblioteca aislada. | Cubre la lógica y los flujos funcionales sin depender de fotos de carreras privadas. La precisión se mide por separado con etiquetas. |
 

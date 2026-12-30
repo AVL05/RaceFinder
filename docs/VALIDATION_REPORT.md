@@ -1,102 +1,53 @@
-# Estado de la validación
+# Informe de validación · 1.0.0
 
-## Versión publicada
+Equipo local: Windows 11, i7-12650H, 16 GB, RTX 3050 Laptop (4 GB, driver 621.47). Python 3.12.10, Node.js 24.
 
-La comprobación de GitHub Actions para el commit `c19ce1612b88db358398e32677e6b3a198d2cee6` terminó correctamente en Windows con Node 24, Python 3.12 y CPU. Pasaron la compilación, 111 pruebas de backend y 8 pruebas de navegador en Chromium. [Ejecución de GitHub Actions](https://github.com/AVL05/RaceFinder/actions/runs/44718180004)
+## Resultados
 
-El autor confirmó que la búsqueda por dorsal y por cara funcionó en su prueba con fotos propias. La comprobación fue manual y cualitativa. Para obtener cifras reproducibles se necesitan fotos etiquetadas de distintos eventos. [Guía de evaluación](EVALUATION.md)
+| Prueba | Resultado | Cómo |
+| --- | --- | --- |
+| Backend, perfil predeterminado (CUDA) | PASS, 152 de 152 | `pytest -q backend/tests` |
+| Backend con Performance V2 | PASS, 152 de 152 | Con `RACEFINDER_PERFORMANCE_V2=1` |
+| Backend en CPU, entorno nuevo | PASS, 144; 8 omitidas | Las omitidas necesitan los fixtures que descarga el E2E |
+| Backend en DirectML, con y sin V2 | PASS, 144; 8 omitidas | `onnxruntime-directml` 1.24.4 en un entorno desechable |
+| Navegador de extremo a extremo | PASS, 10 de 10 | Playwright con Edge; la CI usa Chromium |
+| Compilación de la interfaz | PASS | `pnpm run build` |
+| Lint de Python | PASS | `ruff check backend` |
+| Dependencias | PASS con una excepción | `pnpm audit` y `pip-audit`; ver abajo |
+| Modo red y desarrollo | PASS | Peticiones desde la IP de la LAN del propio equipo |
+| Instalación desde un clon limpio | PASS | `RaceFinder.cmd`; mismo equipo, con cachés de pip y pnpm |
+| Instalación en un Windows recién instalado | BLOCKED | No hay máquina limpia |
+| GPU AMD o Intel, RTX serie 50 en esta versión | BLOCKED | Sin hardware |
+| Precisión sobre fotos reales | BLOCKED | No hay conjunto etiquetado |
 
-## Validación técnica del 16 de noviembre de 2026
+## Biblioteca sintética
 
-Este registro corresponde a una revisión anterior. Se conserva como evidencia de los defectos corregidos y de cómo se comprobaron. Las cifras de pruebas y rendimiento de esta sección corresponden a esa revisión.
+`backend/tools/library_bench.py`: importa por carpeta, mata el servidor tras analizar un tercio, lo reabre y termina. En todas las ejecuciones se completaron todas las fotos, sin quedar ninguna en `processing`.
 
-Equipo de la revisión: Windows 11, i7-12650H, 16 GB, RTX 3050 Laptop (sin uso de GPU) · OpenCV 5.0.0 · Playwright 1.65.1 (Chromium)
+| Dispositivo | Fotos | Importación | Análisis (fotos/s) | RAM máx. (MiB) | VRAM máx. del dispositivo (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU | 60 | 0,7 s | 0,63 | 1.533 | — |
+| CUDA | 100 | 1,0 s | 3,54 | 1.999 | 3.816 |
+| CUDA + V2 | 100 | 1,3 s | 3,40 | 1.496 | 1.630 |
+| DirectML | 60 | 0,7 s | 2,93 | 929 | 1.169 |
 
-### 1. Resumen
+Las filas no son comparables entre sí salvo las dos de CUDA: cambian el número de fotos y el entorno. El equipo tenía otras cargas y poca memoria libre.
 
-- **Métricas con fotos reales: pendientes.** El proyecto no tiene fotos reales de carreras y no se han buscado fuera de él, por privacidad. **No se informa de ninguna cifra de precision, recall o F1.** Queda listo el mecanismo para medirlas: [EVALUATION.md](EVALUATION.md).
-- Se han encontrado y corregido **8 defectos**. Los más importantes:
-  - Un vector facial borrado seguía en disco, en el diario WAL de SQLite.
-  - La API permitía activar el reconocimiento facial sin consentimiento.
-  - Las lecturas de dorsal dudosas elegían caras de referencia.
-- Pruebas: **55 tests de backend** y **6 pruebas E2E con Playwright** en un navegador real, todas pasando. Dos correcciones se verificaron además con pruebas de mutación: se reintroduce el defecto y se comprueba que el test falla.
+Con 50.000 fotos sintéticas en el catálogo (sin archivos), mediana de 10 peticiones: catálogo 9 ms (37 ms con filtro), búsqueda exacta 5 ms, números parecidos 420 ms, índice de dorsales 321 ms y estadísticas 132 ms.
 
-### 2. Defectos encontrados y corregidos
+## OCR en material sintético
 
-| # | Defecto | Cómo se encontró | Corrección | Verificación |
-|---|---|---|---|---|
-| 1 | **Datos biométricos recuperables tras "Borrar todos los datos faciales"**: `DELETE` + `VACUUM` dejaban copias de los vectores en `racefinder.sqlite3-wal`. | Test que busca los bytes del vector en los archivos de la base de datos. | `PRAGMA wal_checkpoint(TRUNCATE)` tras `VACUUM`. | `test_delete_all_biometric_data`: antes del borrado el vector **sí** está en disco (control) y después no. Mutación: sin el checkpoint el test falla. |
-| 2 | **Consentimiento solo en la interfaz**: `PUT /api/settings {"faces_enabled": true}` activaba el análisis facial sin más. | Auditoría de la API. | Activar exige `face_consent: true` (si no, 422). Se guarda la fecha del consentimiento y se elimina al borrar los datos. | `test_consent_required_at_api_level` y E2E "consentimiento". |
-| 3 | **Recortes de caras en la caché del navegador** (`no-cache` permite guardarlos) y accesibles con la función desactivada. | Auditoría. | `Cache-Control: no-store`. El endpoint devuelve 409 si la función está desactivada o tras el borrado. | Tests de borrado (API y E2E). |
-| 4 | **La comprobación "¿otra persona?" estaba sesgada**: comparaba cada cara con una media que la incluía. Con 3 caras asociadas (el mínimo) no detectaba a un intruso (similitud 0,48 > 0,363). | Revisión del cálculo y verificación numérica. | Media "dejando una fuera" (similitud del intruso 0,04). | `test_consistency_is_leave_one_out`. Mutación: con la media antigua el test falla. |
-| 5 | **Las lecturas de dorsal dudosas preseleccionaban caras de referencia**: un 184 mal leído sobre otra persona sembraba la búsqueda con una cara ajena. | Auditoría. | Solo preseleccionan las lecturas fiables o confirmadas. Las dudosas se muestran con la marca "dorsal dudoso" y el usuario puede elegirlas. | `test_doubtful_bib_does_not_preselect_face`. |
-| 6 | **La interfaz y el backend usaban reglas de preselección distintas**, así que la evaluación no medía lo que ve el usuario. | Auditoría. | La lógica vive en `faces.candidates_for_bib` / `faces.search` y la usan la API, la evaluación y la interfaz (campo `preselect`). | Test de métricas de búsqueda y E2E. |
-| 7 | **El visor se cerraba de golpe** al descartar un dorsal en una búsqueda (la foto salía de los resultados). | E2E con Playwright. | El visor conserva su lista mientras está abierto. | E2E "revisión manual". |
-| 8 | **Modelo YuNet no recomendado para OpenCV 5**: `2023mar` tiene entrada fija; OpenCV Zoo recomienda `2026may` (dinámica) para 5.x. | Lectura del README oficial. | Se pasa a `2026may`. Antes se comprobó que en OpenCV 5.0.0 da **las mismas detecciones** (mismo número de caras, IoU 1,0, 2 imágenes × 3 escalas). | Hash verificado al descargar; tests y E2E con el modelo nuevo. |
+30 imágenes de `synth.py`: precisión 0,821, exhaustividad 0,970 y F1 0,889 por dorsal, idénticos en CPU, CUDA y CUDA con V2; 3 falsas alarmas en 6 fotos sin dorsal. **Sirve para detectar regresiones, no describe la precisión en carreras reales.**
 
-Ningún umbral se ha cambiado: el de cara sigue en 0,363 (el publicado por OpenCV para SFace) y el de lectura dudosa en 0,85.
+## Excepción de dependencias
 
-### 3. Comprobaciones realizadas
+`GHSA-rr9w-vmjp-9cg9` afecta a `ImageMath` de Pillow 13.0.0 y no tenía versión corregida. RaceFinder no usa `ImageMath` ni admite TIFF.
 
-#### Catálogo y revisión
-- Las fotos sin coincidencias no desaparecen. Tras buscar por dorsal y por cara, `/api/photos` devuelve todas; la foto sin corredores aparece en "Sin dorsal leído" (test de API y E2E).
-- Las lecturas dudosas siguen en la búsqueda, en "Por revisar" (`match: doubtful`).
-- Desde el visor se puede añadir un dorsal a mano, confirmar o descartar. Descartar un dorsal no borra la foto (E2E).
+## Validación anterior
 
-#### Asociación cara–dorsal en fotos con varios corredores
-Son tests de geometría, no de precisión:
-- Dos corredores lado a lado: cada dorsal se queda con su cara.
-- Corredor en primer plano con una cara pequeña alineada detrás: gana la del primer plano.
-- Se rechazan caras de escala o distancia imposibles, y no se asocia nada si no hay cara.
+El autor confirmó en una revisión previa, de forma manual y cualitativa, que la búsqueda por dorsal y por cara funcionaba con fotos propias. La revisión del 16 de noviembre de 2026 (modelos, consentimiento y borrado biométrico) está en el [historial de este archivo](https://github.com/AVL05/RaceFinder/blob/4e24b1b/docs/VALIDATION_REPORT.md).
 
-#### Consentimiento y datos biométricos
-- **Desactivado por defecto.** Sin consentimiento la API rechaza activarlo y no se procesa ninguna cara (`faces.count = 0`).
-- **Qué se borra con "Borrar todos los datos faciales":**
-  - La tabla `faces`.
-  - Los recortes de caras en `data/crops`.
-  - La fecha del consentimiento.
-  - Las páginas libres de la base de datos (`VACUUM`) y el diario WAL.
-- **Qué no se borra, y por qué:**
-  - Las fotos, miniaturas y vistas previas son copias de las fotos, no datos biométricos derivados.
-  - Los modelos ONNX no contienen datos personales.
-- **Al quitar una foto** se borran en cascada sus caras y todos sus recortes.
-- **Herramienta de evaluación:** procesar caras exige `--consiento`.
+## Observaciones abiertas
 
-#### Modelos (detalle en [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md))
-
-| Modelo | SHA-256 | Licencia (verificada en el `LICENSE` oficial) |
-|---|---|---|
-| `face_detection_yunet_2026may.onnx` | `ebafce4e…22f0f0` | MIT (Shiqi Yu) |
-| `face_recognition_sface_2021dec.onnx` | `0ba9fbfa…4e79` | Apache-2.0 |
-
-La descarga se verifica por SHA-256 antes de usarse. Se documentan las atribuciones y el texto MIT exigido para redistribuir.
-
-#### Pruebas de navegador con servidor real y biblioteca aislada
-1. Importar 7 fotos → todas en el catálogo, incluida la que no tiene nada.
-2. Buscar el dorsal 184 → 2 fotos; añadir un 184 a mano y descartarlo; la foto sigue existiendo.
-3. Consentimiento: sin la casilla, *Activar* está deshabilitado y la API devuelve 422.
-4. Búsqueda por cara: preselecciona las 2 caras situadas sobre el 184 y encuentra las 2 fotos sin dorsal de esa persona. Ninguna de la otra persona. Desmarcar todas vacía los resultados por cara sin tocar los del dorsal. Sin scroll horizontal a 390 px.
-5. Borrado de datos faciales desde Ajustes: 0 vectores, recortes con 409, las fotos intactas.
-6. Etiquetado con "corredores sin dorsal legible" y etiquetas de cara.
-
-**Los fixtures del E2E** pegan dos caras reales de las imágenes de ejemplo de OpenCV sobre corredores sintéticos. Solo sirven para comprobar que la interfaz funciona; **no** se usan como evaluación, porque al ser la misma cara pegada las similitudes son artificialmente altas.
-
-### 4. Rendimiento medido (no son métricas de precisión)
-- **SFace:** ~36 ms por cara (alineado + vector), con una cara de `messi5.jpg`, en CPU.
-- **YuNet:** ~20 ms por detección en `messi5.jpg` (548×342). Con fotos de carrera, a 2560 px de lado largo, el tiempo será mayor: se mide con `eval_folder.py`, que informa del tiempo medio por foto de OCR y de caras.
-
-### 5. Observación sin métrica, a revisar con datos reales
-En la imagen oficial `largest_selfie.jpg` de OpenCV Zoo, YuNet detecta **58 caras a 2048 px y 122 a 3482 px**. RaceFinder detecta a un máximo de 2560 px de lado largo y descarta caras de menos de 22 px. En fotos de 24 MP con corredores lejanos se perderán caras pequeñas. **No se ha cambiado** porque no hay datos reales que justifiquen el coste extra. Es lo primero que conviene medir en la partición `tune`, con la etiqueta `cara_pequena`.
-
-### 6. Limitaciones pendientes
-1. **Sin métricas reales** de OCR, de búsqueda por cara ni de asociación. Ver [EVALUATION.md](EVALUATION.md).
-2. **Asociación cara–dorsal**: no se mide directamente (no hay etiquetas por cara). Se mide de forma indirecta con los falsos positivos de la búsqueda por cara.
-3. **Perfiles, gafas de sol, gorras y caras pequeñas**: preparados como etiquetas de evaluación y sin medir. Es esperable que SFace (MobileFaceNet) pierda precisión con perfiles marcados.
-4. **Umbrales sin calibrar** con datos propios: 0,363 para cara y 0,85 para lectura dudosa.
-5. **Búsqueda por cara a partir de una sola foto con dorsal**: la comprobación de coherencia necesita al menos 3 caras asociadas. Con 1 o 2 depende solo de la revisión del usuario.
-6. **Caché del navegador**: las vistas previas de las fotos (no biométricas) siguen en caché tras borrar los datos faciales. Los recortes de caras ya no se guardan (`no-store`). Las respuestas que se cachearon antes de esta versión pueden seguir en la caché del navegador hasta que se vacíe.
-7. **GPU**. Esta revisión se ejecutó en CPU. La configuración actual se detalla en la [guía de operación](OPERATIONS.md#aceleración-por-gpu).
-
-### Aportar evidencia
-
-Si puedes evaluar una carrera, sigue el [procedimiento de etiquetado y evaluación](EVALUATION.md) y comparte resultados agregados con el tamaño de la muestra y el equipo usado.
+- YuNet detecta a un máximo de 2560 px de lado largo y descarta caras de menos de 22 px: en fotos grandes pueden perderse corredores lejanos.
+- Los umbrales de cara (0,363) y de lectura dudosa (0,85) no están calibrados con datos propios.

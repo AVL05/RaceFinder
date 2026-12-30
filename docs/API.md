@@ -22,7 +22,7 @@ La búsqueda devuelve una lista dentro de `results`. Cada elemento incluye la fo
 
 | Operación | Uso |
 | --- | --- |
-| `GET /api/health` | Diagnóstico de la API, dispositivos efectivos y número de trabajadores. |
+| `GET /api/health` | Diagnóstico de la API: versión, dispositivos efectivos y número de trabajadores. |
 | `GET /api/stats` | Totales, estado del OCR y del índice facial. Acepta `album`. |
 | `GET /api/albums` | Listar álbumes con sus recuentos y rangos. |
 | `POST /api/albums` | Crear con `name`, `min_number` y `max_number` opcionales y una lista inicial opcional `ids`. |
@@ -38,9 +38,11 @@ La búsqueda devuelve una lista dentro de `results`. Cada elemento incluye la fo
 | `GET /api/photos/{pid}/original` | Obtener el original. `download=true` lo entrega como adjunto. |
 | `DELETE /api/photos/{pid}` | Quitar una foto de toda la biblioteca de RaceFinder. |
 | `POST /api/photos/delete` | Quitar un lote, con `{"ids":[1,2]}`. |
-| `POST /api/photos/delete-all` | Vaciar las fotos de toda la biblioteca. Requiere `{"confirm":"ELIMINAR"}`. Responde `409` mientras haya fotos importándose. |
+| `POST /api/photos/delete-all` | Vaciar las fotos de toda la biblioteca. Requiere `{"confirm":"ELIMINAR"}`. Responde `409` mientras haya fotos importándose o una evaluación en curso. |
 
 Listado, selección y CSV usan `album`, `filename`, `filter` y `sort`. Los valores de `filter` son `all`, `with_bib`, `no_bib`, `pending`, `error`, `favorites` y `review`. Los de `sort` son `recent`, `oldest`, `name` y `name_desc`. El listado admite además `status` con un estado del análisis: `pending`, `processing`, `done` o `error`.
+
+Los tres borrados de fotos devuelven `files_left`: archivos que no se pudieron borrar por estar en uso (normalmente `0`).
 
 ## Importación y análisis
 
@@ -79,7 +81,7 @@ Listado, selección y CSV usan `album`, `filename`, `filter` y `sort`. Los valor
 | `GET /api/faces/for-bib` | Obtener candidatos para el `bib` y el `album` opcional. `preselect` indica las referencias sugeridas. Devuelve hasta 60 candidatos. |
 | `POST /api/faces/search` | Buscar por referencias elegidas con `{"face_ids":[1,2]}`. Acepta entre 1 y 200 referencias, `album` opcional y `limit` (500 por defecto, máximo 5.000). Devuelve similitud coseno. |
 | `GET /api/faces/{fid}/crop` | Obtener un recorte facial con `Cache-Control: no-store`. |
-| `DELETE /api/faces` | Borrar el índice y los recortes faciales, retirar el consentimiento y desactivar la función. |
+| `DELETE /api/faces` | Borrar el índice facial y los recortes, retirar el consentimiento y desactivar la función. Devuelve `deleted`, `files_left` y `compacted`. |
 | `GET /api/eval/summary` | Resumen de etiquetas, particiones y estado. |
 | `GET /api/eval/photos` | Listar fotos para etiquetar por `state`, `limit` y `offset`. |
 | `PUT /api/eval/labels/{pid}` | Guardar `state` (`labeled` o `no_bib`), `bibs`, `present` y `tags`. |
@@ -93,9 +95,9 @@ Las evaluaciones aceptan `split: "tune"` o `"test"`. Para `test` envía también
 
 ## Errores
 
-- `403` indica una escritura enviada desde otra página web. Las peticiones distintas de `GET`, `HEAD` y `OPTIONS` con cabecera `Origin` deben venir del mismo origen o de uno incluido en `RACEFINDER_CORS`. Los scripts que no envían `Origin` no cambian.
+- `403` indica una escritura enviada desde otra página web, o que `pick-folder`, `import/folder` o `export/save` se han pedido desde otro equipo. En el primer caso, Las peticiones distintas de `GET`, `HEAD` y `OPTIONS` con cabecera `Origin` deben venir del mismo origen o de uno incluido en `RACEFINDER_CORS`. Los scripts que no envían `Origin` no cambian.
 - `404` indica que el recurso solicitado no existe. Una búsqueda válida sin coincidencias devuelve una lista vacía.
-- `409` indica un conflicto de estado, por ejemplo una consulta facial con la función desactivada o un proceso incompatible en curso.
+- `409` indica un conflicto de estado, por ejemplo un ZIP al que le faltan originales, una consulta facial con la función desactivada o un proceso incompatible en curso.
 - `422` indica parámetros o campos inválidos o una confirmación de borrado requerida. FastAPI devuelve el detalle en `detail`.
 - `503` indica que no se admiten subidas mientras se eliminan todas las fotos. Reintenta después.
 - `507` indica falta de espacio cuando la operación puede detectarla antes de escribir. En importaciones por lote, revisa también los errores por archivo en el cuerpo de la respuesta.

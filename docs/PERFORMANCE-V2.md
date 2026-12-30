@@ -1,5 +1,18 @@
 # RaceFinder Performance V2
 
+> Las mediciones sobre originales reales son **históricas** (realizadas antes de publicar la 1.0.0) y no se han repetido para la release, que no usa fotos personales. En la 1.0.0 se ha comprobado con material sintético que el perfil funciona en CPU, CUDA y DirectML. [Validación](VALIDATION_REPORT.md)
+
+## Comprobación en la 1.0.0 (material sintético)
+
+100 fotos sintéticas de 3000×2000, RTX 3050 Laptop, una pasada por configuración con `library_bench.py`. No sustituye a la medición sobre originales ni es comparable con ella.
+
+| Configuración | Trabajadores | Fotos/s | RAM máxima (MiB) | VRAM máxima del dispositivo (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Predeterminada | 5 | 3,539 | 1.999 | 3.816 |
+| Performance V2 | 3 | 3,399 | 1.496 | 1.630 |
+
+En este material el perfil **no mejora el caudal**; reduce el consumo de memoria. Las métricas de OCR sobre 30 imágenes sintéticas fueron idénticas en CPU, CUDA y CUDA con V2.
+
 ## Referencia y comparación CUDA
 
 La rama parte de `b2b1fa5`, que incluye la corrección del catálogo y fue la base de Native Engine. Su rama experimental conserva los nueve commits. La referencia histórica de 5.000 fotos en el portátil fue de 2,568 fotos/s, p95 de 1,87 s, 2.307 MiB de RSS máxima y 1.574 MiB de VRAM máxima del dispositivo. Los objetivos de rendimiento sostenido equivalen a 3,210, 3,851 y 5,135 fotos/s.
@@ -107,4 +120,4 @@ El perfil se activa con `RACEFINDER_PERFORMANCE_V2=1`. Requiere reinicio del bac
 
 ## Verificación
 
-La suite completa del backend pasó 134 pruebas con CPU y el perfil predeterminado. Con `RACEFINDER_PERFORMANCE_V2=1` pasaron las 12 pruebas seleccionadas de OCR y del perfil. Las dos ejecuciones emitieron un aviso de deprecación de Starlette TestClient. Ruff pasó en los módulos nuevos y las comprobaciones `E9,F` pasaron en los dos módulos existentes modificados.
+Resultados de la versión publicada en el [informe de validación](VALIDATION_REPORT.md). Para una comparación rápida sin fotos personales, `backend/tools/library_bench.py` mide importación, análisis, búsqueda, memoria y recuperación con una biblioteca sintética (añade `--v2` para el perfil).

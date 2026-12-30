@@ -1,6 +1,6 @@
 # Guía de uso de RaceFinder
 
-Sigue esta guía después del [primer arranque](../README.md#primer-arranque-en-windows). Los nombres en negrita corresponden a controles de la interfaz.
+Sigue esta guía después del [primer arranque](../README.md#instalación). Los nombres en negrita corresponden a controles de la interfaz.
 
 ## Importar fotos
 

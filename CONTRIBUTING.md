@@ -10,7 +10,7 @@ Usa una imagen sintética o material que tengas permiso para compartir. Antes de
 
 ## Preparar el entorno
 
-Usa Windows 10 u 11, Node.js 24, Python 3.12 y pnpm 12.16.1, como en la [instalación principal](README.md#primer-arranque-en-windows). Crea un fork en GitHub y sustituye `TU_USUARIO` por tu usuario.
+Usa Windows 10 u 11, Node.js 24, Python 3.12 y pnpm 12.16.1, como en la [instalación principal](README.md#instalación). Crea un fork en GitHub y sustituye `TU_USUARIO` por tu usuario.
 
 ```powershell
 git clone https://github.com/TU_USUARIO/RaceFinder.git
@@ -35,6 +35,7 @@ pnpm run build
 pnpm test
 pnpm --dir frontend exec playwright install chromium
 pnpm --dir frontend exec playwright test
+pipx run ruff==0.16.0 check backend
 git diff --check
 ```
 
@@ -50,6 +51,12 @@ Playwright inicia un servidor real en el puerto 8123 con una biblioteca temporal
 - Para cambios de catálogo, datos u OCR, verifica con una biblioteca de prueba. Si afecta a persistencia, prueba también tras reiniciar.
 - Para cambios de reconocimiento o umbrales, registra versión, equipo, parámetros y muestra. Separa el ajuste de la validación final. [Guía de evaluación](docs/EVALUATION.md)
 - Para documentación, revisa enlaces, rutas y ejemplos ejecutables y contrasta los pasos con la interfaz o el comando correspondiente.
+
+## Publicar una versión
+
+1. Actualiza la versión en `backend/app/__init__.py`, `package.json` y `frontend/package.json`, y el [changelog](CHANGELOG.md).
+2. Ejecuta las comprobaciones anteriores y revisa en la [validación](docs/VALIDATION_REPORT.md) qué se ha probado y qué no.
+3. Fusiona en `main` con la CI en verde, crea el tag anotado `vX.Y.Z` sobre ese commit y publica la release en GitHub.
 
 ## Abrir un pull request
 

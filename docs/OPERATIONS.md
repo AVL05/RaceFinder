@@ -2,17 +2,17 @@
 
 ## Arranque y comprobaciones
 
-Ejecuta los comandos desde la raíz del repositorio en PowerShell, después de instalar las dependencias indicadas en el [README](../README.md#primer-arranque-en-windows).
+Ejecuta los comandos desde la raíz del repositorio en PowerShell, después de instalar las dependencias indicadas en el [README](../README.md#requisitos). `RaceFinder.cmd` comprueba Node.js y pnpm y ejecuta `pnpm start`.
 
 | Comando | Cuándo usarlo |
 | --- | --- |
 | `pnpm start` | Uso habitual. Compila la interfaz y sirve la aplicación y la API en un solo puerto local. |
 | `pnpm run dev` | Desarrollo. Vite sirve la interfaz y reenvía las llamadas a la API. Los cambios en el backend reinician su proceso. |
-| `pnpm run dev --network` | Desarrollo o uso controlado desde otro dispositivo de la red local. |
+| `pnpm start --network` | Uso controlado desde otro dispositivo de la red local. |
 | `pnpm run build` | Compilar la interfaz en `frontend/dist/`. |
 | `pnpm test` | Ejecutar las pruebas de Python con el entorno del proyecto ya preparado. |
 
-El puerto de la API empieza en 8000 y el de Vite en 5173. El iniciador elige otro si está ocupado. Copia el puerto de la API que muestra la terminal en esta comprobación.
+El puerto de la API empieza en 8000, el de Vite en desarrollo en 5173 y el de `--network` en 4173. El iniciador elige otro si está ocupado. Copia el puerto de la API que muestra la terminal en esta comprobación.
 
 ```powershell
 $base = 'http://127.0.0.1:8000'
@@ -60,20 +60,26 @@ Si usas otra ubicación para los datos, vuelve a establecer `RACEFINDER_DATA` en
 
 ## Acceder desde otro dispositivo
 
-1. Ejecuta `pnpm run dev --network` en el ordenador que guarda las fotos.
-2. Conecta ambos dispositivos a la misma red de confianza. Abre en el segundo dispositivo la dirección `Network` que muestra Vite.
-3. Si Windows pide permiso de firewall, limita el acceso a redes privadas.
+1. Ejecuta `pnpm start --network` en el ordenador que guarda las fotos. Se sirve la interfaz compilada, nunca el servidor de desarrollo.
+2. Conecta ambos dispositivos a la misma red **de confianza** y abre en el segundo la dirección `Network` que muestra la terminal.
+3. Si Windows pide permiso de firewall, decide tú y limita el acceso a redes privadas. RaceFinder no cambia el firewall.
 
-El equipo anfitrión procesa las fotos y abre los selectores de carpetas del sistema para importar o guardar. Las descargas por navegador se guardan en el dispositivo que abre la web.
+| Desde | Puede |
+| --- | --- |
+| El ordenador anfitrión, abriendo `127.0.0.1` | Todo. Si entra por su IP de red, se le trata como a otro dispositivo. |
+| Otro dispositivo de la red | Ver, buscar, subir sus fotos, descargar, revisar, cambiar ajustes y **borrar**. No puede abrir el selector de carpetas, importar por ruta ni guardar en carpetas del anfitrión (`403`). |
+| Otra página web abierta en un navegador | Nada: se rechazan sus escrituras y no puede leer respuestas. |
+| Scripts locales | La API completa en `127.0.0.1`. |
 
-En este modo, cualquier dispositivo que pueda acceder tiene acceso a la biblioteca y sus acciones sin iniciar sesión. Al terminar, cierra RaceFinder. El puerto es para uso local y RaceFinder carece de autenticación para un despliegue público. [Arquitectura y perímetro](ARCHITECTURE.md#perímetro-local)
+No hay contraseña. Cierra RaceFinder al terminar y no publiques el puerto en internet. [Modelo de amenazas](../SECURITY.md)
 
 ## Opciones de ejecución
 
 | Variable | Valor inicial | Uso |
 | --- | --- | --- |
 | `RACEFINDER_DATA` | `data/` en la raíz del proyecto | Seleccionar otra biblioteca. Usa una ruta absoluta para que el resultado no dependa del directorio de trabajo. |
-| `RACEFINDER_GPU` | Instalación automática habilitada | `0` desactiva la instalación automática de dependencias de GPU. |
+| `RACEFINDER_GPU` | Pregunta si detecta una NVIDIA | `0` no instala nada de GPU; `1` acepta la descarga sin preguntar. |
+| `RACEFINDER_PERFORMANCE_V2` | `0` | `1` activa el [perfil opcional](PERFORMANCE-V2.md). Requiere reiniciar. |
 | `RACEFINDER_DEVICE` | `auto` | Dispositivo de OCR. Acepta `auto`, `cpu`, `cuda` o `dml`. |
 | `RACEFINDER_FACE_DEVICE` | `auto`, sigue la selección del OCR | Dispositivo facial. Admite las mismas opciones. |
 | `RACEFINDER_WORKERS` | Automático | Número de fotos que se analizan en paralelo. El máximo es 16. |
@@ -86,7 +92,7 @@ En este modo, cualquier dispositivo que pueda acceder tiene acceso a la bibliote
 
 ### Aceleración por GPU
 
-`pnpm start` y `pnpm run dev` pueden preparar automáticamente ONNX Runtime para una NVIDIA detectada con `nvidia-smi`. Usan las dependencias CUDA 13 cuando el controlador las admite. En Windows, para una NVIDIA con un controlador anterior, el iniciador prueba DirectML. Los paquetes se instalan en `backend/.venv` y su descarga puede ser considerable. RaceFinder intenta volver a CPU si no logra usar el proveedor solicitado.
+Si detectan una NVIDIA con `nvidia-smi`, `pnpm start` y `pnpm run dev` preguntan antes de descargar ONNX Runtime con GPU. La respuesta se recuerda en `backend/.venv/.racefinder-gpu`; sin terminal interactiva no se instala. Usan las dependencias CUDA 13 cuando el controlador las admite. En Windows, para una NVIDIA con un controlador anterior, el iniciador prueba DirectML. Los paquetes se instalan en `backend/.venv` y su descarga puede ser considerable. RaceFinder intenta volver a CPU si no logra usar el proveedor solicitado.
 
 Para comparar los motores en una carpeta propia después de preparar la GPU, puedes usar esta orden. `--no-faces` mantiene la comparación limitada a dorsales.
 
@@ -114,6 +120,9 @@ pnpm start
 | La búsqueda por cara no consigue preparar los modelos | Comprueba que el equipo tiene conexión con OpenCV Zoo y permisos de escritura en `backend/models/`. Revisa el aviso en Ajustes y el registro de la terminal. |
 | Hay pocas coincidencias faciales | Espera a que termine el análisis y comprueba las caras de referencia. Gorras, gafas, perfiles o caras pequeñas pueden reducir las coincidencias. |
 | La importación se detiene por espacio | Libera espacio en el disco de la biblioteca y repite la importación. RaceFinder rechaza nuevas importaciones si el destino tiene menos de 2 GiB libres. La exportación a carpeta también comprueba el espacio del destino. |
+| `pip` falla al instalar `rapidocr-onnxruntime` | Necesitas Python 3.12. Borra `backend/.venv` (no contiene fotos), instala 3.12 y vuelve a arrancar. |
+| Dijiste que no a la GPU y ahora la quieres | Arranca una vez con `$env:RACEFINDER_GPU = '1'`. |
+| El aviso `No registered plugin EP device found for 'CUDAExecutionProvider'` | Es informativo en ONNX Runtime 1.32. Confirma con `ocr_device` en `/api/health`. |
 | El motor se queda en CPU o aparece un error de CUDA | Comprueba `ocr_device` y `face_device` en `/api/health` y revisa el registro. Para seguir usando la app, arranca con las variables de CPU que aparecen arriba. |
 | Playwright no encuentra Chromium | Instálalo con `pnpm --dir frontend exec playwright install chromium` o usa Edge con `RACEFINDER_E2E_CHANNEL=msedge` en PowerShell mediante `$env:RACEFINDER_E2E_CHANNEL = 'msedge'`. [Pruebas](../CONTRIBUTING.md#verificar-los-cambios) |
 | Cambié de carpeta y la biblioteca está vacía | Confirma el valor de `RACEFINDER_DATA` y que la carpeta contiene `racefinder.sqlite3` y `originals/`. RaceFinder inicializa una biblioteca si la ruta no existe. |
