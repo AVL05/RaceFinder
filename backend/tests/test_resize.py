@@ -1,5 +1,4 @@
 """Redimensionado rápido opcional: apagado por defecto (comportamiento de siempre) y casi idéntico al encenderlo."""
-import io
 
 import cv2
 import numpy as np

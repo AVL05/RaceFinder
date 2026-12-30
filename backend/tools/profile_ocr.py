@@ -1,7 +1,6 @@
 """Perfila el coste de cada fase de RapidOCR (deteccion / clasificador / reconocimiento) y de los hilos ONNX."""
 import sys
 import time
-from pathlib import Path
 
 import numpy as np
 from PIL import Image

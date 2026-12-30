@@ -105,6 +105,7 @@ export async function downloadPhotos(photos) {
   // formulario oculto: el navegador guarda el ZIP en disco a medida que llega (sin cargarlo en memoria)
   const form = document.createElement('form')
   form.method = 'POST'; form.action = '/api/export/download'; form.style.display = 'none'
+  form.target = '_blank'   // si la API responde con un error, no sustituye la aplicación
   const input = document.createElement('input')
   input.type = 'hidden'; input.name = 'ids'; input.value = photos.map((p) => p.id).join(',')
   form.appendChild(input); document.body.appendChild(form); form.submit(); form.remove()

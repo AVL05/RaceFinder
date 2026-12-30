@@ -4,7 +4,6 @@ import io
 import json
 
 import numpy as np
-import pytest
 
 from app.faces import associate, to_blob, MATCH_THRESHOLD
 from tests.conftest import make_image

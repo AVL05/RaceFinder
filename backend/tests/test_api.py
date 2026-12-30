@@ -3,7 +3,7 @@ import io
 import json
 import zipfile
 
-from tests.conftest import make_image, wait_done
+from tests.conftest import make_image
 
 
 def up(client, items):

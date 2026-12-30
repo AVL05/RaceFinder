@@ -65,7 +65,8 @@ function ensurePython() {
     log('Instalando dependencias de Python (solo cuando cambian)…')
     run(VENV_PY, ['-m', 'pip', 'install', '--disable-pip-version-check', '-q', '-r', req])
     fs.writeFileSync(stamp, hash)
-    fs.rmSync(GPU_STAMP, { force: true }) // pip ha vuelto a poner el onnxruntime de CPU: hay que repetir el cambio a GPU
+    // pip ha vuelto a poner el onnxruntime de CPU: hay que repetir el cambio a GPU (sin volver a preguntar)
+    if (fs.existsSync(GPU_STAMP) && /^[0-9a-f]{64}$/.test(fs.readFileSync(GPU_STAMP, 'utf-8'))) fs.writeFileSync(GPU_STAMP, 'reinstall')
   }
 }
 
@@ -85,7 +86,6 @@ function detectGpuRequirements() {
 
 // La descarga de GPU ocupa varios GB: se pregunta antes. RACEFINDER_GPU=1 la acepta sin preguntar.
 async function confirmGpu(name) {
-  if (['1', 'si', 'sí', 'yes', 'on'].includes((process.env.RACEFINDER_GPU || '').toLowerCase())) return true
   if (!process.stdin.isTTY) return false
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   const answer = await rl.question(`GPU detectada. ¿Descargar ONNX Runtime para ${name}? Puede ocupar varios GB. [s/N] `)
@@ -100,8 +100,12 @@ async function ensureGpu() {
   const hash = createHash('sha256').update(fs.readFileSync(reqFile)).digest('hex')
   const prev = fs.existsSync(GPU_STAMP) ? fs.readFileSync(GPU_STAMP, 'utf-8') : ''
   if (prev === hash) return
-  if (prev === `failed-${hash}`) { log(`${c.yellow}La GPU no se pudo instalar la última vez; se usa la CPU. Bórrala con: del backend\\.venv\\.racefinder-gpu para reintentar.${c.reset}`); return }
-  if (!(await confirmGpu(want.name))) {
+  if (prev === `failed-${hash}` && process.env.RACEFINDER_GPU !== '1') { log(`${c.yellow}La GPU no se pudo instalar la última vez; se usa la CPU. Bórrala con: del backend\\.venv\\.racefinder-gpu para reintentar.${c.reset}`); return }
+  const forced = ['1', 'si', 'sí', 'yes', 'on'].includes((process.env.RACEFINDER_GPU || '').toLowerCase())
+  const consented = forced || prev === 'reinstall' || /^[0-9a-f]{64}$/.test(prev)
+  if (!consented && prev === 'declined') return
+  if (!consented && !(await confirmGpu(want.name))) {
+    if (process.stdin.isTTY) fs.writeFileSync(GPU_STAMP, 'declined')
     log(`${c.yellow}Se usa la CPU. Para instalar la GPU más adelante, arranca con RACEFINDER_GPU=1.${c.reset}`)
     return
   }

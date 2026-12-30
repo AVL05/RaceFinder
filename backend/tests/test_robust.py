@@ -1,8 +1,5 @@
 import threading
-import time
-from types import SimpleNamespace
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app import main as mainmod
@@ -40,9 +37,8 @@ def test_failed_photos_are_retried_then_marked_error(settings):
     reader = FlakyReader()
     app = create_app(settings, reader=reader, start_worker=True)
     with TestClient(app) as c:
-        res = upload(c, [make_image(seed=i) for i in range(4)])
+        upload(c, [make_image(seed=i) for i in range(4)])
         # la última falla siempre
-        sha_last = c.get("/api/photos?limit=1").json()["photos"][0]["v"]
         wait_done(c)
         # la primera lectura falló en todas, pero se reintentó: todas 'done' salvo la rota
         s = c.get("/api/stats").json()

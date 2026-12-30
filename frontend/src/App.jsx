@@ -240,7 +240,7 @@ function Shell() {
 
       {offline && (
         <div role="alert" className="mx-auto mt-4 flex w-[calc(100%-2rem)] max-w-[1536px] flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm">
-          <p><AlertTriangle size={16} className="mr-2 inline-block text-red-300" aria-hidden /> No se puede contactar con RaceFinder. Comprueba que la terminal con <code>pnpm run dev</code> sigue abierta.</p>
+          <p><AlertTriangle size={16} className="mr-2 inline-block text-red-300" aria-hidden /> No se puede contactar con RaceFinder. Comprueba que la ventana desde la que lo arrancaste sigue abierta.</p>
           <button onClick={refresh} className="flex shrink-0 items-center gap-1 underline"><RefreshCw size={14} aria-hidden /> Reintentar</button>
         </div>
       )}

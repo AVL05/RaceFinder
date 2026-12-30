@@ -5,6 +5,12 @@ pillow==13.0.0
 numpy==2.5.5
 opencv-python-headless==5.0.0.93
 rapidocr-onnxruntime==1.4.4
+# dependencias de RapidOCR, fijadas para que la instalación sea reproducible
+onnxruntime==1.32.0
+opencv-python==5.0.0.93
+shapely==2.2.0
+pyclipper==1.4.0
+PyYAML==6.0.3
 # dev
 pytest==9.2.0
 httpx==0.28.1
