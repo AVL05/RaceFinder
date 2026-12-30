@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 
+from .device import DML_LOCK
 from .hardware import MAX_WORKERS, auto_workers
 
 log = logging.getLogger("racefinder.performance")
@@ -122,7 +123,7 @@ class StageSession:
         self.path = path
         self.plan = plan
         self.strict = strict
-        self.lock = threading.Lock() if plan.device != "cpu" else None
+        self.lock = DML_LOCK if plan.device == "dml" else threading.Lock() if plan.device == "cuda" else None
         self.session = make_session(path, plan)
         self.input_name = self.session.get_inputs()[0].name
         self.output_names = [output.name for output in self.session.get_outputs()]

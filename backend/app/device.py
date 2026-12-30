@@ -76,11 +76,16 @@ def ocr_kwargs(device):
     return {}
 
 
+# DirectML: un único turno para todo el proceso. Con turnos por sesión (detector y reconocedor a la vez) la
+# inferencia se quedaba colgada con varios trabajadores.
+DML_LOCK = threading.Lock()
+
+
 class Serialized:
-    """Una sola llamada a la vez. DirectML no admite `Run` concurrente sobre una misma sesión."""
+    """Ejecuta la llamada con el turno de DirectML."""
 
     def __init__(self, call):
-        self._call, self._lock = call, threading.Lock()
+        self._call, self._lock = call, DML_LOCK
 
     def __call__(self, *args, **kwargs):
         with self._lock:
